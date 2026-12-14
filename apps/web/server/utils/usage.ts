@@ -82,7 +82,9 @@ function reservationEstimate(provider: ApiProvider, operation: string) {
   }
   const model = claudeModelFor(operation)
   const tokens =
-    operation === 'import_offer' ? RESERVATION_TOKENS.import_offer : RESERVATION_TOKENS.generation
+    operation === 'import_offer' || operation === 'daily_picks'
+      ? RESERVATION_TOKENS[operation]
+      : RESERVATION_TOKENS.generation
   return {
     credits: 0,
     estimatedCostMicros: estimateCostMicros(model, tokens),
@@ -164,6 +166,21 @@ function formatDelay(ms: number) {
   if (minutes < 60) return `${minutes} min`
   const rest = minutes % 60
   return `${Math.floor(minutes / 60)} h${rest ? ` ${String(rest).padStart(2, '0')}` : ''}`
+}
+
+/**
+ * Share of this month's budget of a provider already spent, from 0 (nothing)
+ * to 1 (all of it, or no budget). Lets optional features step back before the
+ * budget runs out, leaving it to what users ask for themselves.
+ */
+export async function monthlySpendRatio(provider: ApiProvider): Promise<number> {
+  const budget = limitsOf(provider).monthlyBudget
+  if (budget <= 0) return 1
+  const [row] = await useDb()
+    .select({ spent: sql<number>`coalesce(${sum(spendColumn(provider))}, 0)::float8` })
+    .from(apiUsage)
+    .where(and(eq(apiUsage.provider, provider), gte(apiUsage.createdAt, monthStart())))
+  return Math.min(1, Number(row?.spent ?? 0) / budget)
 }
 
 /** Months (per provider) for which the 80 % warning was already logged by this process. */

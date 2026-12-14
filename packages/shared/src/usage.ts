@@ -84,6 +84,8 @@ export function estimateCostMicros(model: string | null | undefined, usage: Clau
 export const RESERVATION_TOKENS = {
   generation: { input_tokens: 30_000, output_tokens: 8_000 },
   import_offer: { input_tokens: 20_000, output_tokens: 4_000 },
+  /** A resume (cut to 12 000 characters) and a dozen short ads, a short list back. */
+  daily_picks: { input_tokens: 8_000, output_tokens: 2_000 },
 } as const satisfies Record<string, ClaudeUsage>
 
 /**

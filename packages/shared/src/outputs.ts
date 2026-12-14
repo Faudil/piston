@@ -164,6 +164,25 @@ export const SearchLeadsOutput = z.object({
 export type SearchLeadsOutput = z.infer<typeof SearchLeadsOutput>
 
 /**
+ * Daily picks: Claude (the fast model) rates numbered job ads against the
+ * resume. Not stored as a generation; the picks are saved in `daily_picks`.
+ */
+export const DailyPicksOutput = z.object({
+  ratings: z
+    .array(
+      z.object({
+        index: z.number().int().describe('Number of the ad in the list'),
+        score: z.number().int().min(0).max(100).describe('Fit with the resume, 0 to 100'),
+        reason: z
+          .string()
+          .describe('One short, plain sentence in French on why it fits, tied to the resume'),
+      }),
+    )
+    .describe('One rating per ad worth suggesting; leave out ads that clearly do not fit'),
+})
+export type DailyPicksOutput = z.infer<typeof DailyPicksOutput>
+
+/**
  * The cover letter is the only free-text output. It is stored as a list of
  * paragraphs so a single one can be regenerated.
  */

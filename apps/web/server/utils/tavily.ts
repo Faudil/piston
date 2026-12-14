@@ -1,3 +1,4 @@
+import { eq, jobSearchCache } from '@piston/db'
 import { TAVILY_CREDITS_PER_CALL, type JobSearchResult } from '@piston/shared'
 
 const TAVILY_URL = 'https://api.tavily.com'
@@ -19,6 +20,19 @@ const JOB_BOARD_DOMAINS = [
   'cadremploi.fr',
   'meteojob.com',
 ]
+
+/** True for an ad on one of the job boards above (the only pages the app ever fetches itself). */
+export function isJobBoardUrl(url: string): boolean {
+  let host: string
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false
+    host = parsed.hostname.toLowerCase()
+  } catch {
+    return false
+  }
+  return JOB_BOARD_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`))
+}
 
 const SNIPPET_LENGTH = 300
 
@@ -166,4 +180,80 @@ export async function extractPage(userId: string, url: string): Promise<string> 
     })
   }
   return page.raw_content
+}
+
+/**
+ * How long a shared search result is reused, in hours. A person typing a
+ * search expects recent ads; daily picks only need ads from the last days,
+ * since ads stay up for weeks and every pick is checked before it is shown.
+ */
+export const SEARCH_CACHE_HOURS = { manual: 6, picks: 48 } as const
+
+/** Words that do not change a search: articles, « offre d'emploi », « H/F »... */
+const STOP_WORDS = new Set(
+  'a au aux d de des du en et h f l la le les ou un une sur pour cdi cdd offre offres emploi emplois poste job'.split(
+    ' ',
+  ),
+)
+
+/**
+ * Lowercase, no accents, no punctuation, no stop words, words sorted and
+ * deduplicated: « Chargée de communication (H/F) » and « communication
+ * chargée » give the same text, so they share one search.
+ */
+export function normalizeSearchText(text: string): string {
+  const words = text
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .split(' ')
+    .filter((word) => word && !STOP_WORDS.has(word))
+  return [...new Set(words)].sort().join(' ')
+}
+
+/** The cache key of a search: its normalized query and location. */
+export function searchCacheKey(query: string, location?: string): string {
+  return `${normalizeSearchText(query)}|${normalizeSearchText(location ?? '')}`
+}
+
+export interface CachedSearch {
+  results: JobSearchResult[]
+  /** True when no Tavily call was made. */
+  cached: boolean
+}
+
+/**
+ * `searchJobs` behind a cache shared by every user. A cached entry younger
+ * than `maxAgeHours` is returned as is (no Tavily call, no credit, nothing
+ * counted against the user's web quota). Otherwise Tavily is called and the
+ * entry replaced, unless `allowFetch` is false: then a stale entry is still
+ * returned, or null when there is none.
+ */
+export async function searchJobsCached(
+  userId: string,
+  query: string,
+  location: string | undefined,
+  options: { maxAgeHours: number; allowFetch?: boolean },
+): Promise<CachedSearch | null> {
+  const key = searchCacheKey(query, location)
+  const db = useDb()
+  const [entry] = await db.select().from(jobSearchCache).where(eq(jobSearchCache.key, key))
+  const fresh =
+    entry && Date.now() - entry.fetchedAt.getTime() < options.maxAgeHours * 60 * 60 * 1000
+  if (entry && (fresh || options.allowFetch === false)) {
+    return { results: entry.results, cached: true }
+  }
+  if (options.allowFetch === false) return null
+
+  const results = await searchJobs(userId, query, location)
+  const fetchedAt = new Date()
+  await db
+    .insert(jobSearchCache)
+    .values({ key, query, location: location ?? '', results, fetchedAt })
+    .onConflictDoUpdate({
+      target: jobSearchCache.key,
+      set: { query, location: location ?? '', results, fetchedAt },
+    })
+  return { results, cached: false }
 }

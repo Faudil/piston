@@ -3,6 +3,7 @@ import {
   cvDocumentAssets,
   cvDocumentRevisions,
   cvDocuments,
+  dailyPicks,
   eq,
   generations,
   jobOffers,
@@ -40,6 +41,7 @@ export async function buildAccountExport(userId: string) {
     cvDocumentRows,
     cvRevisionRows,
     cvAssetRows,
+    pickRows,
   ] = await Promise.all([
     db.select().from(resumeProfiles).where(eq(resumeProfiles.userId, userId)),
     db.select(resumeColumns).from(resumes).where(eq(resumes.userId, userId)),
@@ -60,6 +62,7 @@ export async function buildAccountExport(userId: string) {
       })
       .from(cvDocumentAssets)
       .where(eq(cvDocumentAssets.userId, userId)),
+    db.select().from(dailyPicks).where(eq(dailyPicks.userId, userId)),
   ])
 
   return {
@@ -82,5 +85,6 @@ export async function buildAccountExport(userId: string) {
     cvDocuments: cvDocumentRows.map(({ userId: _userId, ...row }) => row),
     cvDocumentRevisions: cvRevisionRows.map(({ userId: _userId, ...row }) => row),
     cvDocumentAssets: cvAssetRows,
+    dailyPicks: pickRows.map(({ userId: _userId, ...row }) => row),
   }
 }
