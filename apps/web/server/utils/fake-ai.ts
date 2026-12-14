@@ -143,6 +143,16 @@ const importedOffer = {
   text: 'Nous recherchons un chargé de communication pour animer nos réseaux sociaux.',
 }
 
+const dailyPicks = {
+  ratings: [
+    {
+      index: 0,
+      score: 80,
+      reason: 'Tu as animé trois communautés en ligne, ce que demande ce poste.',
+    },
+  ],
+}
+
 /**
  * Picks the answer from the JSON schema the route sent (`output_config.format`):
  * each structured output has a distinctive top-level key. No schema means free
@@ -166,7 +176,9 @@ function answerFor(params: {
             ? cvEdit
             : has('isJobOffer')
               ? importedOffer
-              : undefined
+              : has('ratings')
+                ? dailyPicks
+                : undefined
   if (json) return { text: JSON.stringify(json), json }
   const system = JSON.stringify(params.system ?? '')
   // A rewrite answers one paragraph per marker; its instruction also names the marker.

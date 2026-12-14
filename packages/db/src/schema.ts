@@ -25,8 +25,11 @@ import {
   type CvDesign,
   type CvRevisionSource,
   type CvTemplateId,
+  type DailyPickFeedback,
+  type DailyPickProblem,
   type GenerationInputRefs,
   type GenerationOutputs,
+  type JobSearchResult,
   type StatusChange,
 } from '@piston/shared'
 
@@ -83,6 +86,11 @@ export const users = pgTable('users', {
     .array()
     .notNull()
     .default(sql`'{}'::text[]`),
+  /**
+   * Daily job picks are opt-in: until the user turns them on, the dashboard
+   * spends no web search and no Claude call on them.
+   */
+  dailyPicksEnabled: boolean('daily_picks_enabled').notNull().default(false),
 })
 
 /**
@@ -387,6 +395,96 @@ export const cvShareLinks = pgTable(
   (t) => [
     uniqueIndex('cv_share_links_token_unique').on(t.token),
     index('cv_share_links_document_idx').on(t.documentId),
+  ],
+)
+
+/**
+ * Job-board search results shared by every user: a search is keyed by its
+ * normalized query and location (job titles and a city, nothing personal), so
+ * two people looking for « Chargé de communication » in Lyon reuse one Tavily
+ * call until the entry is older than the caller accepts.
+ */
+export const jobSearchCache = pgTable('job_search_cache', {
+  ...base,
+  /** Normalized query + location, see `searchCacheKey`. */
+  key: text('key').notNull().unique(),
+  query: text('query').notNull(),
+  location: text('location').notNull().default(''),
+  results: jsonb('results').$type<JobSearchResult[]>().notNull(),
+  fetchedAt: timestamp('fetched_at', { withTimezone: true }).notNull(),
+})
+
+/**
+ * Whether a job ad found on a board is still online, shared by every user and
+ * re-checked once it is older than a few hours. `open` is null when the board
+ * would not say (blocked, timed out): such an ad is not ruled out.
+ */
+export const jobPostingChecks = pgTable('job_posting_checks', {
+  ...base,
+  url: text('url').notNull().unique(),
+  open: boolean('open'),
+  /** Why the ad counts as closed (`gone`, `redirected`, `expired_text`, `too_old`), for the logs. */
+  reason: text('reason'),
+  checkedAt: timestamp('checked_at', { withTimezone: true }).notNull(),
+})
+
+/**
+ * One row per user and day on which picks were looked for (Paris day). It is
+ * both the « already done today » marker and a lock: the first request of
+ * the day inserts it, a concurrent one finds it and does not search again.
+ */
+export const dailyPickRuns = pgTable(
+  'daily_pick_runs',
+  {
+    ...base,
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** `YYYY-MM-DD`, Europe/Paris. */
+    day: text('day').notNull(),
+    /** How many times picks were looked for that day (the first visit, then « D'autres offres »). */
+    runs: integer('runs').notNull().default(1),
+    /** The searches the picks came from, shown to the user. */
+    queries: text('queries')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+  },
+  (t) => [uniqueIndex('daily_pick_runs_user_day').on(t.userId, t.day)],
+)
+
+/**
+ * An offer suggested to a user. An ad is suggested to a user at most once
+ * (unique on user + url), so picks never repeat from one day to the next.
+ */
+export const dailyPicks = pgTable(
+  'daily_picks',
+  {
+    ...base,
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    day: text('day').notNull(),
+    url: text('url').notNull(),
+    title: text('title').notNull(),
+    source: text('source').notNull(),
+    snippet: text('snippet').notNull().default(''),
+    publishedDate: text('published_date'),
+    /** Fit with the resume, 0 to 100, from Claude. */
+    score: integer('score').notNull(),
+    /** One plain sentence on why it fits. */
+    reason: text('reason').notNull(),
+    /** What the user said about it; null until they say something. A pick with feedback is no longer shown. */
+    feedback: text('feedback').$type<DailyPickFeedback>(),
+    /** Detail of a `problem` feedback. */
+    problem: text('problem').$type<DailyPickProblem>(),
+    feedbackAt: timestamp('feedback_at', { withTimezone: true }),
+    /** The offer created when the user said they applied. */
+    offerId: uuid('offer_id').references(() => jobOffers.id, { onDelete: 'set null' }),
+  },
+  (t) => [
+    uniqueIndex('daily_picks_user_url').on(t.userId, t.url),
+    index('daily_picks_user_day_idx').on(t.userId, t.day),
   ],
 )
 

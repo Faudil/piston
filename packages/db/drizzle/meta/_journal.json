@@ -92,6 +92,13 @@
       "when": 1793640894311,
       "tag": "0012_user_ai_budget",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797288387242,
+      "tag": "0013_daily_picks",
+      "breakpoints": true
     }
   ]
 }
