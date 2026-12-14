@@ -88,6 +88,44 @@ const { nextStep, progress } = useDashboardNextStep({
   applications,
   cvDocuments,
 })
+
+// --- Daily plan, wins and quiet mode -------------------------------------------
+// « Today » is the browser's day: until hydration the server's clock is not
+// trusted, so nothing is counted as done yet (no mismatch at render).
+const { quiet } = useQuietMode()
+const hydrated = useHydrated()
+const now = ref(new Date())
+onMounted(() => (now.value = new Date()))
+
+const planTasks = computed(() => buildPlanTasks(applications.value, now.value))
+const doneCount = computed(() =>
+  hydrated.value ? doneToday(applications.value, offers.value, now.value) : 0,
+)
+const dayDone = computed(() => !progress.value && isDayDone(doneCount.value, planTasks.value))
+const keepGoing = ref(false)
+const wins = computed(() =>
+  hydrated.value ? weeklyWins(applications.value, offers.value, now.value) : [],
+)
+
+const planCopy = {
+  send: {
+    icon: 'i-lucide-send',
+    label: 'Envoyer',
+    to: (a: Application) => `/offres/${a.offer.id}`,
+  },
+  follow_up: {
+    icon: 'i-lucide-bell-ring',
+    label: 'Relancer',
+    to: (a: Application) => `/candidatures?candidature=${a.id}`,
+  },
+  interview: {
+    icon: 'i-lucide-messages-square',
+    label: 'Préparer l’entretien',
+    to: (a: Application) => `/offres/${a.offer.id}`,
+  },
+} as const
+const taskTitle = (a: Application) =>
+  a.offer.company ? `${a.offer.title} · ${a.offer.company}` : a.offer.title
 </script>
 
 <template>
@@ -95,9 +133,22 @@ const { nextStep, progress } = useDashboardNextStep({
     :title="firstName ? `Bonjour ${firstName}` : 'Bonjour'"
     description="Un pas après l'autre : voici où tu en es et ce que tu peux faire maintenant."
   >
+    <template #actions>
+      <UButton
+        :label="quiet ? 'Quitter le mode calme' : 'Mode calme'"
+        :icon="quiet ? 'i-lucide-eye' : 'i-lucide-eye-off'"
+        color="neutral"
+        variant="ghost"
+        size="sm"
+        :aria-pressed="quiet"
+        @click="quiet = !quiet"
+      />
+    </template>
+
     <div class="space-y-8">
       <!-- Next step: the one card that stands out. -->
       <section
+        v-if="progress || (!planTasks.length && !dayDone)"
         aria-labelledby="next-step"
         class="relative overflow-hidden rounded-3xl bg-neutral-900 p-6 text-white shadow-lg sm:p-8 dark:bg-neutral-800"
       >
@@ -140,9 +191,70 @@ const { nextStep, progress } = useDashboardNextStep({
           />
         </div>
       </section>
+      <!-- Daily plan: at most three things, and a clear end to the day. -->
+      <section
+        v-else-if="dayDone && !keepGoing"
+        aria-labelledby="day-done"
+        class="rounded-3xl border border-default bg-default p-6 shadow-xs sm:p-8"
+      >
+        <h2 id="day-done" class="font-display text-2xl font-medium text-balance">
+          C’est tout pour aujourd’hui
+        </h2>
+        <p class="mt-1 text-pretty text-toned">
+          Le reste peut attendre demain. Tu retrouveras ton plan ici.
+        </p>
+        <UButton
+          v-if="planTasks.length"
+          label="Continuer quand même"
+          color="neutral"
+          variant="link"
+          class="mt-3 px-0"
+          @click="keepGoing = true"
+        />
+      </section>
+      <section
+        v-else
+        aria-labelledby="daily-plan"
+        class="rounded-3xl bg-neutral-900 p-6 text-white shadow-lg sm:p-8 dark:bg-neutral-800"
+      >
+        <p class="text-xs font-semibold tracking-wider text-piston-300 uppercase">
+          Au programme aujourd’hui
+        </p>
+        <h2 id="daily-plan" class="sr-only">Plan du jour</h2>
+        <ul class="mt-3 divide-y divide-white/10">
+          <li v-for="task in planTasks" :key="task.id">
+            <NuxtLink
+              :to="planCopy[task.kind].to(task.application)"
+              class="flex items-center gap-3 py-3 focus-visible:outline-2 focus-visible:outline-piston-300"
+            >
+              <UIcon :name="planCopy[task.kind].icon" class="size-5 shrink-0 text-piston-300" />
+              <span class="min-w-0 flex-1">
+                <span class="block text-sm text-neutral-300">{{ planCopy[task.kind].label }}</span>
+                <span class="block truncate font-medium">{{ taskTitle(task.application) }}</span>
+              </span>
+              <UIcon name="i-lucide-arrow-right" class="size-4 shrink-0 text-neutral-400" />
+            </NuxtLink>
+          </li>
+        </ul>
+      </section>
+
+      <!-- This week: what moved forward. Nothing is shown when nothing did. -->
+      <section v-if="!quiet && wins.length" aria-labelledby="wins">
+        <h2 id="wins" class="mb-2 text-sm font-semibold text-highlighted">Cette semaine</h2>
+        <ul class="flex flex-wrap gap-2">
+          <li
+            v-for="win in wins"
+            :key="win.key"
+            class="flex items-center gap-2 rounded-full border border-default bg-default px-3 py-1.5 text-sm"
+          >
+            <UIcon :name="win.icon" class="size-4 text-primary" />
+            {{ win.count }} {{ win.count > 1 ? win.plural : win.singular }}
+          </li>
+        </ul>
+      </section>
 
       <!-- Compact stats. -->
-      <ul class="grid grid-cols-3 gap-3">
+      <ul v-if="!quiet" class="grid grid-cols-3 gap-3">
         <li v-for="stat in stats" :key="stat.label">
           <NuxtLink
             :to="stat.to"
@@ -177,7 +289,7 @@ const { nextStep, progress } = useDashboardNextStep({
           <template v-if="currentResume">
             <div class="flex items-center gap-4">
               <ScoreRing
-                v-if="reviewAverage !== null"
+                v-if="reviewAverage !== null && !quiet"
                 :value="reviewAverage"
                 :max="10"
                 label="Note moyenne de la dernière critique"
@@ -204,7 +316,7 @@ const { nextStep, progress } = useDashboardNextStep({
               </div>
             </div>
             <dl
-              v-if="lastReview"
+              v-if="lastReview && !quiet"
               class="grid gap-2 border-t border-default pt-4"
               :class="atsScore !== undefined ? 'grid-cols-5' : 'grid-cols-4'"
             >

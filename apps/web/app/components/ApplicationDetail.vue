@@ -28,6 +28,11 @@ const outcome = computed({
     emit('save', { outcome: value === 'none' ? null : (value as 'accepted' | 'rejected') }),
 })
 
+const REVIEW_PREFIX = 'Bilan : '
+function addReviewNote() {
+  notes.value = notes.value.trim() ? `${notes.value.trimEnd()}\n\n${REVIEW_PREFIX}` : REVIEW_PREFIX
+}
+
 // For the next-step card: the offer (its resume profile) and its latest letter.
 const { data: offer } = useFetch<JobOffer>(() => `/api/offers/${props.application.jobOfferId}`, {
   lazy: true,
@@ -87,6 +92,36 @@ const history = computed(() => [...props.application.statusHistory].reverse())
     <UFormField v-if="application.status === 'closed'" label="Résultat">
       <USelect v-model="outcome" :items="outcomeItems" class="w-full" />
     </UFormField>
+
+    <!-- A refusal is information: one optional line for next time, then on to the plan. -->
+    <section
+      v-if="application.status === 'closed' && application.outcome === 'rejected'"
+      class="space-y-3 rounded-2xl bg-elevated/60 p-4"
+    >
+      <p class="text-sm text-toned">
+        Candidature clôturée. Une ligne sur ce que tu en retiens (poste, lettre, délai) te servira
+        pour la suivante.
+      </p>
+      <div class="flex flex-wrap gap-2">
+        <UButton
+          label="Noter un bilan"
+          icon="i-lucide-notebook-pen"
+          color="neutral"
+          variant="outline"
+          size="sm"
+          :disabled="notes.includes(REVIEW_PREFIX)"
+          @click="addReviewNote"
+        />
+        <UButton
+          to="/"
+          label="Voir le plan du jour"
+          trailing-icon="i-lucide-arrow-right"
+          color="neutral"
+          variant="link"
+          size="sm"
+        />
+      </div>
+    </section>
 
     <div class="space-y-3">
       <UFormField label="Notes" help="Contacts, dates de relance, impressions d'entretien…">
