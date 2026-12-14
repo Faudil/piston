@@ -9,6 +9,7 @@ const { user, fetch: refreshSession, clear } = useUserSession()
 
 // --- Usage ---------------------------------------------------------------------
 
+const { quiet } = useQuietMode()
 const { usage, refresh: refreshUsage } = useUsage()
 onMounted(refreshUsage)
 
@@ -113,11 +114,22 @@ async function deleteAccount() {
         </UCard>
       </section>
 
+      <section aria-labelledby="account-quiet">
+        <AppSectionHeading id="account-quiet" title="Mode calme" icon="i-lucide-eye-off" />
+        <UCard>
+          <USwitch
+            v-model="quiet"
+            label="Mode calme"
+            description="Masque les notes, les compteurs et le quota. Il ne reste que le plan du jour."
+          />
+        </UCard>
+      </section>
+
       <section v-if="usage" aria-labelledby="account-usage">
         <AppSectionHeading id="account-usage" title="Utilisation" icon="i-lucide-gauge" />
         <UCard>
           <ul class="space-y-1 text-sm">
-            <li><AppUsageNotice class="text-sm" /></li>
+            <li><AppUsageNotice class="text-sm" always /></li>
             <li>{{ usage.web.used }}/{{ usage.web.limit }} recherches web aujourd'hui</li>
             <li class="text-muted">
               Budget IA mensuel du serveur : {{ usage.monthlyPercent.claude }} % utilisé
