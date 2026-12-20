@@ -6,6 +6,10 @@
  */
 const LOW_PERCENT = 20
 
+// Quiet mode hides the meter, except where it is the point of the page.
+const props = defineProps<{ always?: boolean }>()
+const { quiet } = useQuietMode()
+
 const { usage, refresh } = useUsage()
 onMounted(() => {
   if (!usage.value) void refresh()
@@ -36,7 +40,7 @@ const message = computed(() => {
 
 <template>
   <p
-    v-if="usage"
+    v-if="usage && (props.always || !quiet)"
     class="flex items-center gap-1.5 text-xs"
     :class="
       remaining <= 0 ? 'text-error' : remaining <= LOW_PERCENT ? 'text-warning' : 'text-muted'
