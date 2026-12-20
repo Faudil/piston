@@ -1,5 +1,6 @@
 export { wrapOffer, wrapPage, wrapResume } from './common'
 export * from './cover_letter'
+export * from './daily_picks'
 export * from './import_offer'
 export * from './offer_analysis'
 export * from './resume_review'

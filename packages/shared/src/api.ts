@@ -4,6 +4,8 @@ import {
   ApplicationStatus,
   CoverLetterTemplate,
   CoverLetterTone,
+  DailyPickFeedback,
+  DailyPickProblem,
   GenerationKind,
   OnboardingHint,
 } from './enums'
@@ -303,6 +305,36 @@ export const JobSearchBody = z.object({
   location: z.string().trim().max(100).optional(),
 })
 export type JobSearchBody = z.infer<typeof JobSearchBody>
+
+/** Turning daily picks on or off. */
+export const DailyPicksSettingsBody = z.object({ enabled: z.boolean() }).strict()
+export type DailyPicksSettingsBody = z.infer<typeof DailyPicksSettingsBody>
+
+/** What the user says about a pick: applied, not interested, or a problem with the ad. */
+export const DailyPickFeedbackBody = z
+  .object({
+    feedback: DailyPickFeedback,
+    problem: DailyPickProblem.optional(),
+  })
+  .strict()
+  .refine((body) => body.feedback !== 'problem' || body.problem, {
+    message: 'Précise le problème.',
+    path: ['problem'],
+  })
+export type DailyPickFeedbackBody = z.infer<typeof DailyPickFeedbackBody>
+
+/** `POST /api/daily-picks/:id/feedback`. `offerId` is set after « J'ai postulé ». */
+export interface DailyPickFeedbackResponse {
+  ok: true
+  offerId: string | null
+  applicationId: string | null
+}
+
+/** `GET /api/daily-picks` and `POST /api/daily-picks/refresh`: the city the user searches in, if any. */
+export const DailyPicksQuery = z.object({
+  location: z.string().trim().max(100).optional(),
+})
+export type DailyPicksQuery = z.infer<typeof DailyPicksQuery>
 
 /** Fetches a job ad from its URL to prefill the new-offer form. */
 export const ImportOfferBody = z.object({

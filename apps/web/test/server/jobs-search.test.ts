@@ -142,15 +142,16 @@ describe('POST /api/jobs/search', () => {
   it('limits each user to 50 Tavily calls per 24 hours', async () => {
     await loginAsNewUser()
     fetchMock.mockImplementation(async () => tavilyResponse({ results: [] }))
-    for (let i = 0; i < 50; i++) expect((await search()).status).toBe(200)
+    // Different searches each time: the same one would be answered from the cache.
+    for (let i = 0; i < 50; i++) expect((await search({ query: `poste ${i}` })).status).toBe(200)
 
-    const response = await search()
+    const response = await search({ query: 'poste 50' })
     expect(response.status).toBe(429)
     expect((await response.json()).message).toContain('50 recherches web')
     expect(fetchMock).toHaveBeenCalledTimes(50)
 
     // Another user has their own quota.
     await loginAsNewUser('other@example.com')
-    expect((await search()).status).toBe(200)
+    expect((await search({ query: 'poste 51' })).status).toBe(200)
   })
 })

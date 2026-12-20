@@ -99,3 +99,13 @@ export const coverLetterWordTargets: Record<CoverLetterTemplate, { min: number; 
 export const onboardingHints = ['welcome', 'cv', 'offres', 'candidatures'] as const
 export const OnboardingHint = z.enum(onboardingHints)
 export type OnboardingHint = z.infer<typeof OnboardingHint>
+
+/** What the user says about a daily pick (see the daily_picks table). */
+export const dailyPickFeedbacks = ['applied', 'not_interested', 'problem'] as const
+export const DailyPickFeedback = z.enum(dailyPickFeedbacks)
+export type DailyPickFeedback = z.infer<typeof DailyPickFeedback>
+
+/** What is wrong with a pick reported as a `problem`. */
+export const dailyPickProblems = ['closed', 'broken_link', 'suspicious', 'other'] as const
+export const DailyPickProblem = z.enum(dailyPickProblems)
+export type DailyPickProblem = z.infer<typeof DailyPickProblem>

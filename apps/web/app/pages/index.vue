@@ -269,6 +269,9 @@ const taskTitle = (a: Application) =>
         </li>
       </ul>
 
+      <!-- Opt-in: shows an explanation and a switch until the user turns it on. -->
+      <DailyPicks v-if="webSearch" />
+
       <div class="grid gap-4 lg:grid-cols-2">
         <UCard :ui="{ body: 'flex h-full flex-col gap-4' }">
           <div class="flex items-center justify-between gap-2">

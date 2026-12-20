@@ -176,6 +176,38 @@ export interface JobSearchResponse {
   results: JobSearchResult[]
 }
 
+/** A job ad suggested to the user for today (see server/utils/daily-picks.ts). */
+export interface DailyPick {
+  id: string
+  title: string
+  url: string
+  source: string
+  snippet: string
+  publishedDate: string | null
+  /** Fit with the resume, 0 to 100. */
+  score: number
+  /** One plain sentence on why it fits. */
+  reason: string
+}
+
+/**
+ * `GET /api/daily-picks`. `state` says why there are no picks, if any:
+ * - `off`: the user has not turned daily picks on (nothing was searched),
+ * - `unavailable`: web search is not configured on this server,
+ * - `no_resume`: no current resume to compare the offers with,
+ * - `no_query`: nothing tells yet which jobs to look for,
+ * - `ready`: picks were looked for today (the list can still be empty).
+ */
+export interface DailyPicksResponse {
+  enabled: boolean
+  state: 'off' | 'unavailable' | 'no_resume' | 'no_query' | 'ready'
+  picks: DailyPick[]
+  /** The searches the picks came from, shown to the user. */
+  queries: string[]
+  /** Whether « D'autres offres » can still be used today. */
+  canRefresh: boolean
+}
+
 /** A job ad fetched from a URL, cleaned up, ready to prefill the new-offer form. Not saved yet. */
 export interface ImportedOffer {
   title: string

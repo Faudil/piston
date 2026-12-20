@@ -12,6 +12,10 @@ export const LIMITS = {
   invitesPerUserPerWeek: 5,
   /** Tavily calls (searches and page imports) per user per rolling 24 hours. */
   webCallsPerUserPerDay: 50,
+  /** Job ads suggested per day when daily picks are on. */
+  dailyPicksPerDay: 3,
+  /** Times a day the picks can be looked for (the first visit, then « D'autres offres »). */
+  dailyPickRunsPerDay: 3,
   /** Pending access requests kept at once: past this, /demande refuses new ones (spam guard). */
   maxPendingAccessRequests: 30,
 } as const
