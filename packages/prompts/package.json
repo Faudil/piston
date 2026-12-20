@@ -16,7 +16,7 @@
     "@piston/shared": "workspace:*"
   },
   "devDependencies": {
-    "@types/bun": "latest",
+    "@types/bun": "^1.4.3",
     "vitest": "^5.0.5"
   }
 }
