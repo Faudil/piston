@@ -62,6 +62,26 @@ describe('login throttling', () => {
     }
   })
 
+  it('lets no more than 10 parallel guesses through', async () => {
+    await loginAsNewUser('target@example.com')
+    testState.user = null
+    const results = await Promise.all(
+      Array.from({ length: 25 }, (_, i) => login('target@example.com', `wrong-password-${i}`)),
+    )
+    expect(results.filter((res) => res.status === 401)).toHaveLength(10)
+    expect(results.filter((res) => res.status === 429)).toHaveLength(15)
+  })
+
+  it('does not count successful logins against the IP', async () => {
+    testState.config.trustProxy = true
+    await loginAsNewUser('target@example.com')
+    for (let i = 0; i < 31; i++) {
+      const res = await login('target@example.com', 'password123', forwardedFor('198.51.100.9'))
+      expect(res.status).toBe(200)
+    }
+    expect(await testState.db.select().from(authAttempts)).toHaveLength(0)
+  })
+
   it('locks an IP after 30 failures across different e-mails', async () => {
     testState.config.trustProxy = true
     for (let i = 0; i < 30; i++) {
@@ -139,6 +159,47 @@ describe('sign-up and invitation throttling', () => {
   })
 })
 
+describe('bundled icons', () => {
+  it('are served without a session, or the app would ask a third party for them', async () => {
+    const res = await callRoute(
+      defineEventHandler(() => ({ prefix: 'lucide' })),
+      { path: '/api/_nuxt_icon/lucide.json' },
+    )
+    expect(res.status).toBe(200)
+  })
+})
+
+describe('requests from other sites', () => {
+  const attempt = (headers: Record<string, string>) => login('a@example.com', 'wrong', headers)
+
+  it.each([
+    { 'sec-fetch-site': 'cross-site' },
+    { 'sec-fetch-site': 'same-site' },
+    { origin: 'https://evil.example' },
+    { origin: 'null' },
+  ])('refuses %j', async (headers) => {
+    expect((await attempt(headers as Record<string, string>)).status).toBe(403)
+  })
+
+  it.each([
+    {},
+    { 'sec-fetch-site': 'same-origin' },
+    // The proxy may rewrite Host: the browser's own verdict wins.
+    { 'sec-fetch-site': 'same-origin', origin: 'https://piston.example' },
+    { origin: 'http://localhost', host: 'localhost' },
+  ])('accepts %j', async (headers) => {
+    expect((await attempt(headers as Record<string, string>)).status).toBe(401)
+  })
+
+  it('never blocks reads, such as a shared link opened from a mail', async () => {
+    const res = await callRoute(healthRoute, {
+      path: '/api/health',
+      headers: { 'sec-fetch-site': 'cross-site' },
+    })
+    expect(res.status).toBe(200)
+  })
+})
+
 describe('logout everywhere on password change', () => {
   it('rejects sessions issued before the change and keeps the current one', async () => {
     const { user } = await loginAsNewUser()
@@ -175,7 +236,8 @@ describe('health', () => {
   it('reports the database and the disk', async () => {
     const res = await callRoute(healthRoute, { path: '/api/health' })
     expect(res.status).toBe(200)
-    expect(await res.json()).toMatchObject({
+    // Public: a status, no figures about the server.
+    expect(await res.json()).toEqual({
       status: expect.stringMatching(/ok|degraded/),
       db: 'ok',
     })

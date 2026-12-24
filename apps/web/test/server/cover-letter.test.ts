@@ -129,9 +129,9 @@ describe('POST /api/generate/cover-letter', () => {
     expect(JSON.stringify(params.system)).not.toContain('Mon side project Rust')
     expect(JSON.stringify(params.system)).toContain('Startup style')
     expect(params.output_config).not.toHaveProperty('format')
-    // Short and cheap: low effort, no extended thinking.
+    // Short and cheap: low effort. Sonnet 5.6 rejects any attempt to turn thinking off.
     expect(params.output_config).toMatchObject({ effort: 'low' })
-    expect(params).toMatchObject({ thinking: { type: 'between_tools' } })
+    expect(params).not.toHaveProperty('thinking')
   })
 
   it("answers 404 for another user's offer", async () => {

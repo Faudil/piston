@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk'
+import { claudeModelInfo } from '@piston/shared'
 
 let client: Anthropic | undefined
 
@@ -51,18 +52,23 @@ export function claudeModelFor(operation: string): string {
  * Haiku models have none, and sending the parameter would fail the call.
  */
 export function supportsServerFallback(model: string): boolean {
-  return !model.startsWith('claude-haiku')
+  return claudeModelInfo(model)?.serverFallback ?? !model.startsWith('claude-haiku')
 }
 
+/** Room left for thinking in `max_tokens`, for models that always think. */
+const THINKING_ROOM = 8000
+
 /**
- * The request fields that keep generations short and cheap: low effort, no
- * extended thinking. Each model has its own way of turning thinking off and
- * rejects the others'; any other model keeps its default thinking, at low effort.
+ * The request fields that keep generations short and cheap, to combine with
+ * `effort: 'low'`: thinking is turned off on the models that allow it (see
+ * CLAUDE_MODELS). The others think a little even at low effort, and that
+ * counts towards `max_tokens`, so they get more room than the answer needs.
  */
-export function lightThinking(model: string) {
-  if (model === 'claude-sonnet-5-5') return { thinking: { type: 'between_tools' as const } }
-  if (model === 'claude-haiku-5-5') return { thinking: { type: 'disabled' as const } }
-  return {}
+export function lightThinking(model: string, answerTokens: number) {
+  const thinking = claudeModelInfo(model)?.thinkingOff
+  return thinking
+    ? { max_tokens: answerTokens, thinking }
+    : { max_tokens: answerTokens + THINKING_ROOM }
 }
 
 /**

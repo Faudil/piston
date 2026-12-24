@@ -1,5 +1,5 @@
 import JSZip from 'jszip'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { cvDocuments, cvShareLinks, generations, jobOffers } from '@piston/db'
 import type { CvDocument, CvShareLink } from '@piston/shared'
 import createDocument from '../../server/api/cv-documents.post'
@@ -12,6 +12,7 @@ import letterPdfRoute from '../../server/api/generations/[id]/letter-pdf.get'
 import infoRoute from '../../server/api/partage/[token]/info.get'
 import publicPdf from '../../server/api/partage/[token].get'
 import { extractPdfText } from '../../server/utils/pdf'
+import { renderCvPdf } from '../../server/utils/cv-pdf'
 import { generateShareToken } from '../../server/utils/cv-share'
 import { callRoute, loginAsNewUser, resetTestState } from './helpers'
 import { testState } from './state'
@@ -65,10 +66,11 @@ const shareCall = (documentId: string, method: 'GET' | 'POST', body?: unknown) =
     body,
   })
 
-const publicCall = (token: string, route = publicPdf, suffix = '') =>
+const publicCall = (token: string, route = publicPdf, suffix = '', headers = {}) =>
   callRoute(route, {
     path: `/api/partage/${token}${suffix}`,
     route: `/api/partage/:token${suffix}`,
+    headers,
   })
 
 describe('GET /api/cv-documents/:id/docx', () => {
@@ -188,7 +190,8 @@ describe('share links', () => {
     expect(await res.json()).toMatchObject({ message: 'Ce lien de partage a été désactivé.' })
   })
 
-  it('caps the renders per token and minute', async () => {
+  it('caps the views per link and client address', async () => {
+    testState.config.trustProxy = true
     await loginAsNewUser()
     const document = await createFilledDocument()
     const link = (await (await shareCall(document.id, 'POST', {})).json()) as CvShareLink
@@ -199,9 +202,44 @@ describe('share links', () => {
     // Info is not rate limited; the PDF is.
     expect(statuses.every((status) => status === 200)).toBe(true)
     const results = []
-    for (let i = 0; i < 21; i++) results.push((await publicCall(link.token)).status)
+    const from = (ip: string) => publicCall(link.token, publicPdf, '', { 'x-forwarded-for': ip })
+    for (let i = 0; i < 21; i++) results.push((await from('198.51.100.1')).status)
+    expect(results.slice(0, 20).every((status) => status === 200)).toBe(true)
     expect(results.at(-1)).toBe(429)
+    // The real recipient, elsewhere, is not locked out.
+    expect((await from('198.51.100.2')).status).toBe(200)
   }, 120_000)
+
+  it('renders each version of the document once, and shows changes at once', async () => {
+    await loginAsNewUser()
+    const document = await createFilledDocument()
+    const link = (await (await shareCall(document.id, 'POST', {})).json()) as CvShareLink
+    const render = vi.fn(renderCvPdf)
+    vi.stubGlobal('renderCvPdf', render)
+    try {
+      await Promise.all([publicCall(link.token), publicCall(link.token)])
+      await publicCall(link.token)
+      expect(render).toHaveBeenCalledTimes(1)
+
+      const saved = await callRoute(patchDocument, {
+        method: 'PATCH',
+        path: `/api/cv-documents/${document.id}`,
+        route: '/api/cv-documents/:id',
+        body: {
+          content: {
+            ...document.content,
+            header: { ...document.content.header, fullName: 'Nouveau Nom' },
+          },
+        },
+      })
+      expect(saved.status).toBe(200)
+      const res = await publicCall(link.token)
+      expect(render).toHaveBeenCalledTimes(2)
+      expect(await extractPdfText(new Uint8Array(await res.arrayBuffer()))).toContain('Nouveau Nom')
+    } finally {
+      vi.stubGlobal('renderCvPdf', renderCvPdf)
+    }
+  })
 
   it('is deleted with its document', async () => {
     await loginAsNewUser()

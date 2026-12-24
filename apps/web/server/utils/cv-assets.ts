@@ -2,6 +2,7 @@ import { and, cvDocumentAssets, desc, eq, inArray, type CvDocumentAssetRow } fro
 import type { CvAssets } from '@piston/cv-render'
 import {
   CV_ASSET_MAX_BYTES,
+  CV_ASSET_MAX_SIDE,
   type CvAsset,
   type CvAssetMimeType,
   type CvContent,
@@ -82,6 +83,9 @@ export function sniffImage(bytes: Uint8Array): SniffedImage | null {
   return null
 }
 
+const isOversized = (image: { width: number; height: number }) =>
+  Math.max(image.width, image.height) > CV_ASSET_MAX_SIDE
+
 function toCvAsset(row: Omit<CvDocumentAssetRow, 'bytes'> & { size: number }): CvAsset {
   return {
     id: row.id,
@@ -97,7 +101,7 @@ function toCvAsset(row: Omit<CvDocumentAssetRow, 'bytes'> & { size: number }): C
 /**
  * Stores an image for one of the user's documents (404 for another user's
  * document). Refuses anything but a PNG, JPEG or WebP image of at most
- * CV_ASSET_MAX_BYTES, with French errors.
+ * CV_ASSET_MAX_BYTES and CV_ASSET_MAX_SIDE, with French errors.
  */
 export async function saveCvAsset(
   userId: string,
@@ -116,6 +120,12 @@ export async function saveCvAsset(
     throw createError({
       statusCode: 400,
       message: 'Ce fichier n’est pas une image PNG, JPEG ou WebP.',
+    })
+  }
+  if (isOversized(image)) {
+    throw createError({
+      statusCode: 400,
+      message: `Cette image est trop grande (${CV_ASSET_MAX_SIDE} pixels de côté au maximum). Réduis-la et réessaie.`,
     })
   }
   const [row] = await useDb()
@@ -166,7 +176,8 @@ export async function loadCvRenderAssets(
   const photo = content.header.photo
   if (!photo?.visible) return {}
   const row = await getCvAsset(userId, documentId, photo.assetId)
-  return row ? { images: { [row.id]: cvAssetDataUrl(row) } } : {}
+  // Images stored before the limit on dimensions existed are left out.
+  return row && !isOversized(row) ? { images: { [row.id]: cvAssetDataUrl(row) } } : {}
 }
 
 /** Cap on the declared request size of a photo upload (the file plus multipart framing). */

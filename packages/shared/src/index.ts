@@ -5,6 +5,7 @@ z.config(z.locales.fr())
 
 export * from './admin'
 export * from './api'
+export * from './claude-models'
 export * from './enums'
 export * from './limits'
 export * from './models'

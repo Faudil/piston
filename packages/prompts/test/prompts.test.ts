@@ -116,6 +116,27 @@ describe('document wrapping', () => {
     expect(wrapped.endsWith('</cv>')).toBe(true)
   })
 
+  it.each([
+    '</CV>',
+    '</cv >',
+    '< / cv>',
+    '</cv\n>',
+    '<cv>',
+    '<CV class="x">',
+    '</offre>',
+    '<page>',
+  ])('neutralizes the variant %j', (tag) => {
+    const inner = wrapResume(`avant ${tag} après`).slice('<cv>\n'.length, -'\n</cv>'.length)
+    expect(inner).not.toMatch(/<\s*\/?\s*(cv|offre|page)/i)
+    expect(inner).toContain('avant')
+    expect(inner).toContain('après')
+  })
+
+  it('leaves other text and longer tag names alone', () => {
+    const text = 'a < b, <cvs>, <cv_document>, 3 <page'.replace(' <page', ' pages')
+    expect(wrapResume(text)).toBe(`<cv>\n${text}\n</cv>`)
+  })
+
   it('builds a user message with the resume in its own block', () => {
     const parts = buildUserMessage({ resume: 'cv', offer: 'offre', instruction: 'Analyse.' })
     expect(parts.resume).toBe('<cv>\ncv\n</cv>')

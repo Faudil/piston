@@ -106,36 +106,64 @@ export async function recordShareView(linkId: string) {
     .where(eq(cvShareLinks.id, linkId))
 }
 
-/** Public PDF requests allowed per token and minute. */
-const VIEWS_PER_MINUTE = 20
-const WINDOW_MS = 60_000
-const viewsByToken = new Map<string, number[]>()
+/** Rendered PDFs kept in memory, the most recently used last. */
+const MAX_CACHED_PDFS = 20
+const pdfCache = new Map<string, Promise<Uint8Array>>()
 
 /**
- * Caps how often one link can render a PDF (a leaked link must not become a
- * way to burn the server's CPU). In memory and per process (unlike the DB-backed throttle.ts):
- * it protects CPU, not an account, so losing the counters on restart is fine.
+ * The PDF of a shared document, rendered once per version: repeated views of
+ * a link cost no CPU. The key holds the photo as stored, because deleting it
+ * does not touch the document. Concurrent first views share one render.
  */
-export function consumeShareView(token: string, now = Date.now()) {
-  const recent = (viewsByToken.get(token) ?? []).filter((time) => now - time < WINDOW_MS)
+export async function sharedCvPdf(
+  userId: string,
+  document: Awaited<ReturnType<typeof resolveShareLink>>['document'],
+): Promise<Uint8Array> {
+  const assets = await loadCvRenderAssets(userId, document.id, document.content)
+  const photo = Object.keys(assets.images ?? {}).join()
+  const key = `${document.id}:${document.updatedAt.getTime()}:${photo}`
+  const pdf = pdfCache.get(key) ?? renderCvPdf(document, assets)
+  // Re-inserted, so the first key is always the least recently used.
+  pdfCache.delete(key)
+  pdfCache.set(key, pdf)
+  if (pdfCache.size > MAX_CACHED_PDFS) pdfCache.delete(pdfCache.keys().next().value!)
+  pdf.catch(() => pdfCache.delete(key))
+  return pdf
+}
+
+/** Public PDF requests allowed per link, client address and minute. */
+const VIEWS_PER_MINUTE = 20
+const WINDOW_MS = 60_000
+const recentViews = new Map<string, number[]>()
+
+/**
+ * Caps how often one client can fetch one link's PDF. Counted per address, so
+ * someone hammering a link does not lock out its real recipient. In memory and
+ * per process (unlike the DB-backed throttle.ts): it protects the server, not
+ * an account, so losing the counters on restart is fine.
+ */
+export function consumeShareView(token: string, ip: string, now = Date.now()) {
+  const key = `${token}:${ip}`
+  const recent = (recentViews.get(key) ?? []).filter((time) => now - time < WINDOW_MS)
   if (recent.length >= VIEWS_PER_MINUTE) {
-    viewsByToken.set(token, recent)
+    recentViews.set(key, recent)
     throw createError({
       statusCode: 429,
       message: 'Trop de consultations de ce lien. Réessaie dans une minute.',
     })
   }
   recent.push(now)
-  viewsByToken.set(token, recent)
-  // Keep the map small: forget tokens that have been quiet for a window.
-  if (viewsByToken.size > 500) {
-    for (const [key, times] of viewsByToken) {
-      if (times.every((time) => now - time >= WINDOW_MS)) viewsByToken.delete(key)
+  recentViews.set(key, recent)
+  // Keep the map small: forget clients that have been quiet for a window.
+  if (recentViews.size > 500) {
+    for (const [other, times] of recentViews) {
+      if (times.every((time) => now - time >= WINDOW_MS)) recentViews.delete(other)
     }
   }
 }
 
-/** Forgets every counter. Used by tests. */
+/** Forgets every counter and cached PDF. Used by tests. */
 export function resetShareViews() {
-  viewsByToken.clear()
+  recentViews.clear()
+  pdfCache.clear()
 }

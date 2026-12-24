@@ -6,14 +6,15 @@ export default defineEventHandler(async (event) => {
   const body = await readValidatedBody(event, zodValidator(RegisterBody))
   // Invitation tokens are the only secret here: limit guessing per IP.
   const ip = clientIp(event)
-  await assertNotThrottled(THROTTLE.registerIp, ip)
+  const attempt = await takeAttempt(THROTTLE.registerIp, ip)
   const passwordHash = await hashPassword(body.password)
 
   const user = await createAccount(body, passwordHash).catch(async (error) => {
-    if ((error as { statusCode?: number }).statusCode === 400)
-      await recordAttempt(THROTTLE.registerIp, ip)
+    // Only an unusable invitation counts as a failure.
+    if ((error as { statusCode?: number }).statusCode !== 400) await releaseAttempt(attempt)
     throw error
   })
+  await releaseAttempt(attempt)
 
   await startSession(event, user)
   return { ok: true }

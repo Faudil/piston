@@ -1,4 +1,5 @@
 import * as z from 'zod'
+import { priceOf } from './claude-models'
 
 /** External paid APIs tracked in the usage ledger (`api_usage.provider`). */
 export const apiProviders = ['anthropic', 'tavily'] as const
@@ -15,42 +16,6 @@ export type UsageStatus = (typeof usageStatuses)[number]
 /** Life cycle of a request to join (see the access_requests table). */
 export const accessRequestStatuses = ['pending', 'approved', 'rejected'] as const
 export type AccessRequestStatus = (typeof accessRequestStatuses)[number]
-
-/** USD per million tokens. */
-export interface ModelPrice {
-  input: number
-  output: number
-  cacheRead: number
-  cacheWrite: number
-}
-
-/**
- * Public Anthropic prices, USD per million tokens. Update when prices change;
- * this only feeds the server's own budget guard, never a customer invoice.
- */
-export const MODEL_PRICES: Record<string, ModelPrice> = {
-  'claude-sonnet-5-5': { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
-  'claude-opus-5-5': { input: 4, output: 20, cacheRead: 0.4, cacheWrite: 5 },
-  'claude-haiku-5-5': { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
-}
-
-/**
- * The most expensive known price. Used for models missing from the table
- * (a new model, a fallback model, a typo in CLAUDE_MODEL): over-estimating
- * is the safe direction for a spending cap.
- */
-export const MOST_EXPENSIVE_PRICE: ModelPrice = Object.values(MODEL_PRICES).reduce((max, price) =>
-  price.output > max.output ? price : max,
-)
-
-/** Price of a model, matching dated ids too (`claude-sonnet-5-5-20260101`). */
-export function priceOf(model: string | null | undefined): ModelPrice {
-  if (!model) return MOST_EXPENSIVE_PRICE
-  const key = Object.keys(MODEL_PRICES).find(
-    (name) => model === name || model.startsWith(`${name}-`),
-  )
-  return key ? MODEL_PRICES[key]! : MOST_EXPENSIVE_PRICE
-}
 
 /** Token counts of one Claude call, as in the Anthropic `usage` object. */
 export const ClaudeUsage = z.object({
@@ -78,8 +43,8 @@ export function estimateCostMicros(model: string | null | undefined, usage: Clau
 /**
  * Tokens assumed for a call that has not finished (or never reported its
  * usage). Deliberately high: a generation sends a resume + offer + prompt
- * (about 30k tokens at worst) and may write up to 16k; 8k output is a typical
- * long answer. Offer import sends at most 60 000 characters of page text.
+ * (about 30k tokens at worst); 8k output is a typical long answer, thinking
+ * included, well under the max_tokens of the call. Offer import sends at most 60 000 characters of page text.
  */
 export const RESERVATION_TOKENS = {
   generation: { input_tokens: 30_000, output_tokens: 8_000 },

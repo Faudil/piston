@@ -2,7 +2,7 @@ import * as z from 'zod'
 
 /**
  * Public (no session, see server/middleware/auth.ts): the PDF of a shared CV,
- * rendered on the fly. Only the PDF is ever served, never the JSON document.
+ * always its latest saved version. Only the PDF is ever served, never the JSON document.
  */
 export default defineEventHandler(async (event) => {
   const { token } = await getValidatedRouterParams(
@@ -14,9 +14,9 @@ export default defineEventHandler(async (event) => {
     zodValidator(z.object({ download: z.enum(['0', '1']).optional() })),
   )
   const { link, document } = await resolveShareLink(token)
-  consumeShareView(token)
+  consumeShareView(token, clientIp(event))
 
-  const pdf = await renderCvDocumentPdf(link.userId, document)
+  const pdf = await sharedCvPdf(link.userId, document)
   await recordShareView(link.id)
   const filename = cvPdfFilename(document.content, document.title)
   setResponseHeaders(event, {

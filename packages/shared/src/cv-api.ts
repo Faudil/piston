@@ -106,6 +106,13 @@ export type CvAssetMimeType = (typeof cvAssetMimeTypes)[number]
 /** Maximum size of an asset, after the client's crop and resize (≤ 800 px). */
 export const CV_ASSET_MAX_BYTES = 2 * 1024 * 1024
 
+/**
+ * Largest side of a stored image, in pixels. A tiny file can declare huge
+ * dimensions, and the PDF renderer allocates memory for them. The editor
+ * sends at most 800 px.
+ */
+export const CV_ASSET_MAX_SIDE = 4000
+
 /** An asset as returned by the API (the bytes are served by their own route). */
 export interface CvAsset {
   id: string

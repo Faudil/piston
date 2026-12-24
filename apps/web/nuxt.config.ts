@@ -52,7 +52,7 @@ export default defineNuxtConfig({
   // only apply when the config is evaluated, i.e. during `bun dev`.
   runtimeConfig: {
     anthropicApiKey: process.env.ANTHROPIC_API_KEY ?? '',
-    claudeModel: process.env.CLAUDE_MODEL || 'claude-sonnet-5-5',
+    claudeModel: process.env.CLAUDE_MODEL || 'claude-sonnet-5-6',
     // Cheaper model for the light tasks (see FAST_OPERATIONS in server/utils/claude.ts).
     // Set CLAUDE_FAST_MODEL to the main model's id to run everything on it.
     claudeFastModel: process.env.CLAUDE_FAST_MODEL || 'claude-haiku-5-5',
@@ -91,6 +91,8 @@ export default defineNuxtConfig({
 
   nitro: {
     preset: 'bun',
+    // Nitro's Bun entry with a cap on the size of request bodies.
+    entry: fileURLToPath(new URL('./nitro-bun-entry.ts', import.meta.url)),
     // The CV fonts, from one directory for both sides: bundled with the
     // server as assets (`useStorage('assets:cv-fonts')`, PDF exports), and
     // served to the browser at /cv-fonts/ (the preview's Web Worker).
