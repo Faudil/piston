@@ -159,6 +159,17 @@ describe('CV photo routes', () => {
     expect(rows.map((row) => row.id)).toEqual([kept.id])
   })
 
+  it('refuses an image that declares huge dimensions', async () => {
+    const { user, profile } = await loginAsNewUser()
+    const document = await insertDocument(user.id, profile.id)
+    const huge = PNG.slice()
+    new DataView(huge.buffer).setUint32(16, 60_000)
+    const res = await upload(document.id, huge, 'photo.png')
+    expect(res.status).toBe(400)
+    expect((await res.json()).message).toContain('4000 pixels')
+    expect(await testState.db.query.cvDocumentAssets.findMany()).toHaveLength(0)
+  })
+
   it('deletes the photo', async () => {
     const { user, profile } = await loginAsNewUser()
     const document = await insertDocument(user.id, profile.id)

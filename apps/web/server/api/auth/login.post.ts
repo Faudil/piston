@@ -10,8 +10,13 @@ export default defineEventHandler(async (event) => {
 
   // Checked before the password, so a locked-out key learns nothing about it.
   const ip = clientIp(event)
-  await assertNotThrottled(THROTTLE.loginIp, ip)
-  await assertNotThrottled(THROTTLE.loginEmail, email)
+  // Counted right away, so parallel guesses cannot outrun the limit, and
+  // uncounted below when the password was right.
+  const ipAttempt = await takeAttempt(THROTTLE.loginIp, ip)
+  const emailAttempt = await takeAttempt(THROTTLE.loginEmail, email).catch(async (error) => {
+    await releaseAttempt(ipAttempt)
+    throw error
+  })
 
   const user = await useDb().query.users.findFirst({ where: eq(users.email, email) })
   dummyHash ??= await hashPassword(crypto.randomUUID())
@@ -20,17 +25,18 @@ export default defineEventHandler(async (event) => {
   if (!user || !valid) {
     // Right password for a request still waiting: say so rather than « incorrect ».
     if (!user && (await hasPendingRequest(email, password))) {
+      await releaseAttempt(ipAttempt)
+      await releaseAttempt(emailAttempt)
       throw createError({
         statusCode: 403,
         message:
           "Ta demande d'accès est en attente : tu pourras te connecter dès qu'elle sera acceptée.",
       })
     }
-    await recordAttempt(THROTTLE.loginIp, ip)
-    await recordAttempt(THROTTLE.loginEmail, email)
     throw createError({ statusCode: 401, message: 'E-mail ou mot de passe incorrect.' })
   }
 
+  await releaseAttempt(ipAttempt)
   await clearAttempts(THROTTLE.loginEmail, email)
   await startSession(event, user)
   return { ok: true }

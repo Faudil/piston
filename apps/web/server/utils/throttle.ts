@@ -1,5 +1,5 @@
 import type { H3Event } from 'h3'
-import { and, authAttempts, count, eq, gte, lt } from '@piston/db'
+import { and, authAttempts, count, eq, gte, lt, sql } from '@piston/db'
 
 /** Sliding window shared by every rule below. */
 const WINDOW_MS = 15 * 60 * 1000
@@ -41,31 +41,54 @@ function throttleBucket(rule: ThrottleRule, key: string) {
   return `${rule.name}:${key}`
 }
 
-/** Throws a French 429 when `key` already used up the rule's allowance in the window. */
-export async function assertNotThrottled(rule: ThrottleRule, key: string) {
-  const since = new Date(Date.now() - WINDOW_MS)
-  const [row] = await useDb()
-    .select({ total: count() })
-    .from(authAttempts)
-    .where(
-      and(eq(authAttempts.bucket, throttleBucket(rule, key)), gte(authAttempts.createdAt, since)),
-    )
-  if ((row?.total ?? 0) >= rule.limit) {
-    throw createError({
-      statusCode: 429,
-      message: 'Trop de tentatives, réessaie dans quelques minutes.',
-    })
-  }
-}
+/** Advisory-lock namespace of the counters (the ledger's locks use the one-key form). */
+const THROTTLE_LOCK = 4_217_004
 
-/** Counts one event against the rule. */
-export async function recordAttempt(rule: ThrottleRule, key: string) {
+/**
+ * Counts one event against the rule and returns its id, or throws a French 429
+ * when `key` already used up its allowance in the window. The check and the
+ * insert run under an advisory lock per counter, so a burst of parallel
+ * requests cannot all pass the check. When only failures should count, call
+ * this first and `releaseAttempt` once the request turns out fine.
+ */
+export async function takeAttempt(rule: ThrottleRule, key: string): Promise<string> {
+  const bucket = throttleBucket(rule, key)
   const db = useDb()
-  await db.insert(authAttempts).values({ bucket: throttleBucket(rule, key) })
+  const id = await db.transaction(async (tx) => {
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(${THROTTLE_LOCK}::int, hashtext(${bucket}::text))`,
+    )
+    const [row] = await tx
+      .select({ total: count() })
+      .from(authAttempts)
+      .where(
+        and(
+          eq(authAttempts.bucket, bucket),
+          gte(authAttempts.createdAt, new Date(Date.now() - WINDOW_MS)),
+        ),
+      )
+    if ((row?.total ?? 0) >= rule.limit) {
+      throw createError({
+        statusCode: 429,
+        message: 'Trop de tentatives, réessaie dans quelques minutes.',
+      })
+    }
+    const [attempt] = await tx
+      .insert(authAttempts)
+      .values({ bucket })
+      .returning({ id: authAttempts.id })
+    return attempt!.id
+  })
   // Housekeeping: one call in fifty also deletes events older than a day.
   if (Math.random() < 0.02) {
     await db.delete(authAttempts).where(lt(authAttempts.createdAt, new Date(Date.now() - 864e5)))
   }
+  return id
+}
+
+/** Uncounts an event taken with `takeAttempt`. */
+export async function releaseAttempt(id: string) {
+  await useDb().delete(authAttempts).where(eq(authAttempts.id, id))
 }
 
 /** Forgets the events of a key (a successful login resets that e-mail's counter). */
@@ -85,6 +108,5 @@ export async function clearAttempts(rule: ThrottleRule, key: string) {
 export async function throttleInviteCheck(event: H3Event) {
   const ip = clientIp(event)
   if (ip === 'unknown') return
-  await assertNotThrottled(THROTTLE.inviteCheckIp, ip)
-  await recordAttempt(THROTTLE.inviteCheckIp, ip)
+  await takeAttempt(THROTTLE.inviteCheckIp, ip)
 }

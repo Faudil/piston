@@ -100,6 +100,9 @@ jobs:
           script: |
             set -e
             cd ${{ vars.DEPLOY_PATH || '~/piston' }}
+            # --wait fails the job unless the new container becomes healthy
+            # (GET /api/health, see the Dockerfile's HEALTHCHECK).
             # Migrations run when the new container starts (server/plugins/migrate.ts).
-            docker compose -f docker-compose.yml -f docker-compose.proxy.yml up -d --build
+            docker compose -f docker-compose.yml -f docker-compose.proxy.yml up -d --build \
+              --wait --wait-timeout 180
             docker image prune -f

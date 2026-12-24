@@ -11,7 +11,7 @@ export default defineEventHandler(async (event) => {
   const { id } = await getValidatedRouterParams(event, zodValidator(IdParam))
   await getUserCvDocument(user.id, id)
 
-  // Reject big uploads before reading them, when the client announces the size.
+  // Refuse early when the client announces the size; the server entry caps the others.
   const declaredLength = Number(getRequestHeader(event, 'content-length') ?? 0)
   if (declaredLength > CV_PHOTO_REQUEST_MAX_BYTES) throw tooLarge()
 

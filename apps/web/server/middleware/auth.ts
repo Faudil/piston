@@ -12,7 +12,9 @@ const PUBLIC_API_ROUTES = [
   '/api/_auth/session',
 ]
 // GET /api/invites/:token checks a link before sign-up; GET /api/partage/:token[/info] serves a shared CV.
-const PUBLIC_API_PREFIXES = ['/api/invites/', '/api/partage/']
+// GET /api/_nuxt_icon/* is Nuxt Icon's bundled icon set: when it is refused, the
+// module silently falls back to api.iconify.design, a third party.
+const PUBLIC_API_PREFIXES = ['/api/invites/', '/api/partage/', '/api/_nuxt_icon/']
 
 export default defineEventHandler(async (event) => {
   const path = getRequestURL(event).pathname

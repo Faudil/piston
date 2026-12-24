@@ -7,8 +7,8 @@ const MIN_FREE_DISK_RATIO = 0.05
 /**
  * Used by the Docker HEALTHCHECK and by uptime monitors. Answers 503 when the
  * database is unreachable; a nearly full disk only makes the status
- * « degraded » (HTTP 200), which a monitor can match on. Public, so it only
- * reveals coarse numbers.
+ * « degraded » (HTTP 200), which a monitor can match on. Public, so it gives
+ * no figures.
  */
 export default defineEventHandler(async (event) => {
   const db = await useDb()
@@ -18,12 +18,11 @@ export default defineEventHandler(async (event) => {
 
   // Disk of the container's filesystem (uploads live in the database, but a
   // full disk still stops Postgres from writing when it shares the host).
-  const disk = await statfs('/')
-    .then((s) => ({ freePercent: Math.round((s.bavail / s.blocks) * 100) }))
-    .catch(() => null)
+  const diskLow = await statfs('/')
+    .then((s) => s.bavail / s.blocks < MIN_FREE_DISK_RATIO)
+    .catch(() => false)
 
-  const diskLow = disk !== null && disk.freePercent < MIN_FREE_DISK_RATIO * 100
   const status = db === 'down' ? 'down' : diskLow ? 'degraded' : 'ok'
   if (db === 'down') setResponseStatus(event, 503)
-  return { status, db, disk }
+  return { status, db }
 })

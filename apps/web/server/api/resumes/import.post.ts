@@ -11,7 +11,7 @@ const MAX_TITLE_LENGTH = 120
 export default defineEventHandler(async (event) => {
   const user = await requireUser(event)
 
-  // Reject big uploads before reading them, when the client announces the size.
+  // Refuse early when the client announces the size; the server entry caps the others.
   const declaredLength = Number(getRequestHeader(event, 'content-length') ?? 0)
   if (declaredLength > LIMITS.maxPdfBytes + 64 * 1024) throw tooLarge()
 
