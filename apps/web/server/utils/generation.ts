@@ -28,7 +28,7 @@ export interface GenerationSpec<K extends GenerationKind> {
   /**
    * How to turn Claude's answer into the stored output:
    * - `schema`: structured output, JSON constrained by the API and validated
-   *   as a whole by the SDK;
+   *   as a whole;
    * - `format` + `fromJson`: structured output whose JSON is validated by
    *   `fromJson` instead, which may keep the valid parts of an answer (CV
    *   edit proposals drop an invalid operation rather than the proposal) and
@@ -40,6 +40,9 @@ export interface GenerationSpec<K extends GenerationKind> {
     | { format: ZodType; fromJson: (value: unknown) => GenerationOutputs[K] | null }
     | { fromText: (text: string) => GenerationOutputs[K] }
 }
+
+const badFormat = () =>
+  new UnusableAnswerError("La réponse de Claude n'a pas le format attendu. Réessaie.")
 
 /**
  * Runs a generation and streams it to the browser as Server-Sent Events:
@@ -62,26 +65,30 @@ export async function streamGeneration<K extends GenerationKind>(
 
   const model = claudeModelFor(spec.kind)
   const { output: outputSpec } = spec
-  // The lenient mode sends the schema as plain JSON Schema, so the SDK does
-  // not reject the whole answer when one part of it fails validation.
-  const format =
+  // Sent as plain JSON Schema and validated below, not by the SDK: it would
+  // throw on the partial JSON of a refused or cut answer, hiding the stop
+  // reason and the real usage.
+  const zodFormat =
     'schema' in outputSpec
-      ? betaZodOutputFormat(outputSpec.schema)
+      ? outputSpec.schema
       : 'format' in outputSpec
-        ? { type: 'json_schema' as const, schema: betaZodOutputFormat(outputSpec.format).schema }
+        ? outputSpec.format
         : undefined
+  const format = zodFormat && {
+    type: 'json_schema' as const,
+    schema: betaZodOutputFormat(zodFormat).schema,
+  }
 
   const startClaudeStream = () => {
     return useClaude().beta.messages.stream({
       model,
-      max_tokens: 16000,
       // If the model declines for policy reasons, the API retries on its default
       // fallback model inside the same call instead of failing (not on Haiku).
       ...(supportsServerFallback(model) && {
         betas: ['server-side-fallback-2026-07-01'],
         fallbacks: 'default' as const,
       }),
-      ...lightThinking(model),
+      ...lightThinking(model, 16000),
       output_config: {
         effort: 'low',
         ...(format && { format }),
@@ -138,26 +145,28 @@ export async function streamGeneration<K extends GenerationKind>(
         )
       }
 
+      // Newer than the SDK's types: the answer never matched the schema.
+      if ((message.stop_reason as string) === 'schema_enforcement_failed') throw badFormat()
+
       const text = message.content
         .flatMap((block) => (block.type === 'text' ? [block.text] : []))
         .join('')
       let output: GenerationOutputs[K] | null
-      if ('schema' in outputSpec) {
-        output = (message.parsed_output as GenerationOutputs[K] | null) ?? null
-      } else if ('fromJson' in outputSpec) {
+      if ('fromText' in outputSpec) {
+        output = outputSpec.fromText(text)
+      } else {
         let value: unknown = null
         try {
           value = JSON.parse(text)
         } catch {
           // Not JSON at all: reported below as an unusable answer.
         }
-        output = outputSpec.fromJson(value)
-      } else {
-        output = outputSpec.fromText(text)
+        output =
+          'schema' in outputSpec
+            ? (outputSpec.schema.safeParse(value).data ?? null)
+            : outputSpec.fromJson(value)
       }
-      if (!output) {
-        throw new UnusableAnswerError("La réponse de Claude n'a pas le format attendu. Réessaie.")
-      }
+      if (!output) throw badFormat()
 
       const { usage } = message
       const [row] = await useDb()

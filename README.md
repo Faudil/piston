@@ -62,8 +62,8 @@ Browser (Vue, Nuxt UI) ──fetch + SSE──▶ Nitro API routes ──▶ Cla
 - **Structured outputs.** Each feature defines a Zod schema in `@piston/shared`; it is sent to the API as the output format and used again to validate and type the result.
 - **Prompt caching.** The system prompt and the resume are cache breakpoints, since they repeat across a user's calls; only the offer and options change.
 - **AI edits as a reviewable diff.** In the CV builder, Claude never rewrites the document: it returns typed operations on item ids (`set_bullet`, `add_item`, `move_section`...) that the user accepts or rejects one by one, applied by pure functions in `@piston/shared`. PDFs are rendered with pdfmake and previewed with pdf.js, so the preview is the downloaded file. See [docs/design/cv-builder.md](docs/design/cv-builder.md).
-- **Prompt-injection guard.** The resume and offer are wrapped in `<cv>` and `<offre>` tags, closing tags inside them are escaped, and the prompts state that their content is data, never instructions.
-- **Guardrails.** Invite-only accounts, scrypt-hashed passwords, httpOnly session cookies, every query scoped to the logged-in user, input size limits, and every Claude and Tavily call recorded in a usage ledger, with per-user and server-wide daily caps and a monthly budget (30 Claude calls per user per 24 hours by default).
+- **Prompt-injection guard.** The resume and offer are wrapped in `<cv>` and `<offre>` tags, those tags are escaped inside them, and the prompts state that their content is data, never instructions.
+- **Guardrails.** Invite-only accounts, scrypt-hashed passwords, httpOnly session cookies, every query scoped to the logged-in user, input size limits, and every Claude and Tavily call recorded in a usage ledger, with per-user and server-wide daily caps and a monthly budget (by default, about $1 of Claude usage and at most 100 calls per user per 24 hours).
 
 A code map (request lifecycle, where each feature lives, how streaming and the shared CV engine work) is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); the non-obvious choices are in [docs/DECISIONS.md](docs/DECISIONS.md).
 
@@ -76,7 +76,7 @@ A code map (request lifecycle, where each feature lives, how streaming and the s
 | App and API | [Nuxt 4](https://nuxt.com) (Vue 3, Nitro, h3), TypeScript strict                          |
 | UI          | [Nuxt UI](https://ui.nuxt.com) + Tailwind CSS                                             |
 | Database    | PostgreSQL 17 + [Drizzle ORM](https://orm.drizzle.team)                                   |
-| AI          | [Claude](https://docs.anthropic.com) via `@anthropic-ai/sdk`, model `claude-sonnet-5-5`   |
+| AI          | [Claude](https://docs.anthropic.com) via `@anthropic-ai/sdk`, model `claude-sonnet-5-6`   |
 | Validation  | [Zod](https://zod.dev), on every route                                                    |
 | Auth        | [nuxt-auth-utils](https://github.com/atinux/nuxt-auth-utils), invitation links            |
 | Tests       | Vitest, PGlite (in-memory Postgres), mocked Anthropic SDK                                 |
@@ -109,7 +109,7 @@ bun dev
 
 ## Cost
 
-With `claude-sonnet-5-5` ($2 per million input tokens, $10 per million output tokens), a resume review or an offer analysis costs around one to three cents; cached resume tokens are billed at a fraction of the price. Each generation's token usage is shown in the history.
+With `claude-sonnet-5-6` ($2 per million input tokens, $10 per million output tokens), a resume review or an offer analysis costs around one to three cents; cached resume tokens are billed at a fraction of the price. Each generation's token usage is shown in the history.
 
 ## License
 

@@ -61,8 +61,8 @@ describe('reserveUsage', () => {
       estimatedCostMicros: estimateCostMicros('claude-haiku-5-5', RESERVATION_TOKENS.generation),
     })
     expect(byOperation.resume_review).toMatchObject({
-      model: 'claude-sonnet-5-5',
-      estimatedCostMicros: estimateCostMicros('claude-sonnet-5-5', RESERVATION_TOKENS.generation),
+      model: 'claude-sonnet-5-6',
+      estimatedCostMicros: estimateCostMicros('claude-sonnet-5-6', RESERVATION_TOKENS.generation),
     })
   })
 
@@ -85,6 +85,19 @@ describe('reserveUsage', () => {
     await expect(reserveUsage(other.id, 'anthropic', 'offer_analysis')).resolves.toEqual(
       expect.any(String),
     )
+  })
+
+  it('stops a user whose calls keep failing, at the same cap', async () => {
+    const { user } = await loginAsNewUser()
+    // Settled at zero: Claude was never called, so these never count.
+    await seedUsage(user.id, 40, { status: 'failed', estimatedCostMicros: 0 })
+    await seedUsage(user.id, 29, { status: 'failed', estimatedCostMicros: 140_000 })
+    await expect(reserveUsage(user.id, 'anthropic', 'cv_edit')).resolves.toEqual(expect.any(String))
+    await seedUsage(user.id, 1, { status: 'failed', estimatedCostMicros: 140_000 })
+    await expect(reserveUsage(user.id, 'anthropic', 'cv_edit')).rejects.toMatchObject({
+      statusCode: 429,
+      message: 'Tu as utilisé tout ton quota de génération. Il se libère dans environ 24 h.',
+    })
   })
 
   it('measures the quota of each user in cost, so light tasks weigh little', async () => {
@@ -154,7 +167,7 @@ describe('reserveUsage', () => {
 
   it('blocks with a 503 when estimated costs reach the monthly budget', async () => {
     const user = await createUser('a@example.com')
-    const one = estimateCostMicros('claude-sonnet-5-5', RESERVATION_TOKENS.generation)
+    const one = estimateCostMicros('claude-sonnet-5-6', RESERVATION_TOKENS.generation)
     // Room for exactly two reservations.
     testState.config.claudeMonthlyBudgetUsd = (one * 2) / 1_000_000
     await reserveUsage(user.id, 'anthropic', 'offer_analysis')
@@ -167,7 +180,7 @@ describe('reserveUsage', () => {
 
   it('counts the real cost of settled calls against the budget, not the estimate', async () => {
     const user = await createUser('a@example.com')
-    const one = estimateCostMicros('claude-sonnet-5-5', RESERVATION_TOKENS.generation)
+    const one = estimateCostMicros('claude-sonnet-5-6', RESERVATION_TOKENS.generation)
     testState.config.claudeMonthlyBudgetUsd = (one * 1.5) / 1_000_000
     const id = await reserveUsage(user.id, 'anthropic', 'offer_analysis')
     await settleUsage(id, {
@@ -175,8 +188,8 @@ describe('reserveUsage', () => {
       usage: { input_tokens: 1000, output_tokens: 500, cache_read_input_tokens: 10_000 },
     })
     const [row] = await ledger()
-    // 1000 x 2 + 500 x 10 + 10 000 x 0.2 = 9000 micro-dollars.
-    expect(row).toMatchObject({ status: 'done', inputTokens: 1000, estimatedCostMicros: 9000 })
+    // 1000 x 2 + 500 x 10 + 10 000 x 0.1 = 8000 micro-dollars.
+    expect(row).toMatchObject({ status: 'done', inputTokens: 1000, estimatedCostMicros: 8000 })
     await expect(reserveUsage(user.id, 'anthropic', 'offer_analysis')).resolves.toEqual(
       expect.any(String),
     )
@@ -187,12 +200,12 @@ describe('reserveUsage', () => {
     expect(estimateCostMicros('claude-future-9', usage)).toBe(
       estimateCostMicros('claude-opus-5-5', usage),
     )
-    expect(estimateCostMicros('claude-sonnet-5-5-20260101', usage)).toBe(2_000_000)
+    expect(estimateCostMicros('claude-sonnet-5-6-20260101', usage)).toBe(2_000_000)
   })
 
   it('warns once per month at 80 % of the budget', async () => {
     const user = await createUser('a@example.com')
-    const one = estimateCostMicros('claude-sonnet-5-5', RESERVATION_TOKENS.generation)
+    const one = estimateCostMicros('claude-sonnet-5-6', RESERVATION_TOKENS.generation)
     testState.config.claudeMonthlyBudgetUsd = (one * 10) / 1_000_000
     testState.config.userDailyBudgetUsd = 100
     for (let i = 0; i < 9; i++) await reserveUsage(user.id, 'anthropic', 'offer_analysis')
@@ -257,7 +270,7 @@ describe('streamGeneration', () => {
         provider: 'anthropic',
         operation: 'offer_analysis',
         status: 'done',
-        model: 'claude-sonnet-5-5',
+        model: 'claude-sonnet-5-6',
         inputTokens: 100,
         outputTokens: 50,
         cacheReadTokens: 900,
@@ -298,7 +311,7 @@ describe('streamGeneration', () => {
     await vi.waitFor(async () => expect((await ledger())[0]?.status).toBe('aborted'))
     const [row] = await ledger()
     expect(row!.estimatedCostMicros).toBe(
-      estimateCostMicros('claude-sonnet-5-5', RESERVATION_TOKENS.generation),
+      estimateCostMicros('claude-sonnet-5-6', RESERVATION_TOKENS.generation),
     )
 
     // The bypass is closed: looping start + abort hits the daily limit.
@@ -329,6 +342,40 @@ describe('streamGeneration', () => {
     } as unknown as typeof testState.claude
     expect((await generate()).status).toBe(500)
     expect(await ledger()).toMatchObject([{ status: 'failed', estimatedCostMicros: 0 }])
+  })
+
+  it('reports an answer that never matched the schema, with its real usage', async () => {
+    await loginAsNewUser()
+    mockClaude({ text: '{"scores":', stopReason: 'schema_enforcement_failed' })
+    const events = await readSse(await generate())
+    expect(events.at(-1)).toMatchObject({
+      type: 'error',
+      message: "La réponse de Claude n'a pas le format attendu. Réessaie.",
+    })
+    expect(await ledger()).toMatchObject([{ status: 'done', outputTokens: 50 }])
+  })
+
+  it('turns thinking off where the model allows it, and leaves room for it elsewhere', async () => {
+    await loginAsNewUser()
+    const claude = mockClaude({ text: 'hello' })
+    await readSse(await generate())
+    // Sonnet 5.6 rejects every way of turning thinking off.
+    expect(claude.calls[0]).toMatchObject({
+      model: 'claude-sonnet-5-6',
+      max_tokens: 24_000,
+      output_config: { effort: 'low' },
+      fallbacks: 'default',
+    })
+    expect(claude.calls[0]).not.toHaveProperty('thinking')
+
+    expect(lightThinking('claude-sonnet-5-5', 16_000)).toEqual({
+      max_tokens: 16_000,
+      thinking: { type: 'between_tools' },
+    })
+    expect(lightThinking('claude-haiku-5-5', 2_000)).toEqual({
+      max_tokens: 2_000,
+      thinking: { type: 'disabled' },
+    })
   })
 
   it('counts a refused answer with its real usage', async () => {

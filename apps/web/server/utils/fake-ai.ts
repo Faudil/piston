@@ -202,7 +202,7 @@ const USAGE = {
 
 /** What `useClaude().beta.messages.stream()` returns, reduced to what generation.ts uses. */
 function fakeStream(params: Parameters<typeof answerFor>[0] & { model: string }) {
-  const { text, json } = answerFor(params)
+  const { text } = answerFor(params)
   const listeners: Array<(delta: string) => void> = []
   let aborted = false
   const finished = (async () => {
@@ -218,8 +218,6 @@ function fakeStream(params: Parameters<typeof answerFor>[0] & { model: string })
       stop_reason: 'end_turn' as const,
       usage: USAGE,
       content: [{ type: 'text' as const, text }],
-      // Stands in for the SDK's validation of structured outputs (`schema` mode).
-      parsed_output: json ?? null,
     }
   })()
   return {

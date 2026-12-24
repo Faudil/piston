@@ -226,8 +226,7 @@ async function rateAds(
     const model = claudeModelFor('daily_picks')
     const message = await useClaude().messages.parse({
       model,
-      max_tokens: 2000,
-      ...lightThinking(model),
+      ...lightThinking(model, 2000),
       output_config: { effort: 'low', format: zodOutputFormat(DailyPicksOutput) },
       system: dailyPicksPrompt(),
       messages: [

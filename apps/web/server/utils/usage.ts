@@ -99,10 +99,12 @@ type LedgerReader = Pick<ReturnType<typeof useDb>, 'select'>
  * A user's Claude quota over the last 24 hours. It is measured in estimated
  * cost, so a light task weighs little and a full letter more; the cap on calls
  * only stops abuse of the cheap tasks, which still count against the server's
- * global daily limit. Failed calls don't count: they are not the user's doing.
+ * global daily limit. Failed calls don't count, they are not the user's doing,
+ * unless they alone reach the cap: a way to make calls fail must not be a way
+ * to spend without limit.
  */
 async function claudeQuota(db: LedgerReader, userId: string, now: Date) {
-  const rows = await db
+  const allRows = await db
     .select({
       createdAt: apiUsage.createdAt,
       status: apiUsage.status,
@@ -114,10 +116,12 @@ async function claudeQuota(db: LedgerReader, userId: string, now: Date) {
         eq(apiUsage.userId, userId),
         eq(apiUsage.provider, 'anthropic'),
         gte(apiUsage.createdAt, new Date(now.getTime() - DAY_MS)),
-        sql`${apiUsage.status} <> 'failed'`,
       ),
     )
     .orderBy(asc(apiUsage.createdAt))
+  const rows = allRows.filter((row) => row.status !== 'failed')
+  // Those settled at zero never reached Claude.
+  const failed = allRows.filter((row) => row.status === 'failed' && row.cost > 0)
   const charges = rows.map((row) =>
     row.status === 'aborted' ? Math.min(row.cost, ABORTED_USER_COST_MICROS) : row.cost,
   )
@@ -133,11 +137,12 @@ async function claudeQuota(db: LedgerReader, userId: string, now: Date) {
   const raise = defaultBudget > 0 ? Math.max(1, budget / defaultBudget) : 1
   const limit = Math.ceil(config.dailyGenerationLimit * raise)
   const spent = charges.reduce((total, charge) => total + charge, 0)
-  const exhausted = rows.length >= limit || spent >= budget
+  const overspent = rows.length >= limit || spent >= budget
+  const exhausted = overspent || failed.length >= limit
 
   // The window slides: the quota opens again once enough old calls have left it.
   let resetsAt: Date | null = null
-  if (exhausted) {
+  if (overspent) {
     let calls = rows.length
     let left = spent
     for (const [i, row] of rows.entries()) {
@@ -150,7 +155,15 @@ async function claudeQuota(db: LedgerReader, userId: string, now: Date) {
     }
   }
 
-  const remaining = budget > 0 ? Math.min(1 - spent / budget, 1 - rows.length / limit) : 0
+  if (failed.length >= limit) {
+    const freed = failed[failed.length - limit]
+    const failedReset = freed ? freed.createdAt.getTime() + DAY_MS : 0
+    if (!overspent || (resetsAt && failedReset > resetsAt.getTime()))
+      resetsAt = failedReset ? new Date(failedReset) : null
+  }
+
+  const remaining =
+    budget > 0 && !exhausted ? Math.min(1 - spent / budget, 1 - rows.length / limit) : 0
   return {
     used: rows.length,
     limit,

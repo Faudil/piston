@@ -171,7 +171,7 @@ In development, the same commands are `bun run user:list` and `bun run user:rese
   docker compose logs web | grep '"level":"error"'
   ```
 
-- **Health.** `GET /api/health` answers `{ "status": "ok", "db": "ok", "disk": { "freePercent": 41 } }`. The status is `degraded` below 5 % free disk and the HTTP status is 503 when the database is unreachable.
+- **Health.** `GET /api/health` answers `{ "status": "ok", "db": "ok" }`. The status is `degraded` below 5 % free disk and the HTTP status is 503 when the database is unreachable.
 - **Uptime monitor.** Point [Uptime Kuma](https://github.com/louislam/uptime-kuma) (or any HTTP monitor) at `https://your-domain/api/health` with the keyword `"status":"ok"`, and send alerts to the channel you read. There is no Sentry integration: for a small self-hosted app, JSON logs plus an uptime monitor cover what matters without sending error data to a third party.
 
 ## Limiting costs

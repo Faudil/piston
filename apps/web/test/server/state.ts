@@ -10,7 +10,7 @@ export const testState = {
   sessionVersion: 0,
   config: {
     anthropicApiKey: 'test-key',
-    claudeModel: 'claude-sonnet-5-5',
+    claudeModel: 'claude-sonnet-5-6',
     claudeFastModel: 'claude-haiku-5-5',
     databaseUrl: '',
     trustProxy: false,

@@ -12,6 +12,7 @@ import { apiUsage, jobOffers, resumeProfiles, resumes, users } from '@piston/db'
 import { createTestDb, truncateAll } from '@piston/db/testing'
 import { sampleResume } from '@piston/db/fixtures'
 import type { GenerationEvent } from '@piston/shared'
+import sameOriginMiddleware from '../../server/middleware/02-same-origin'
 import authMiddleware from '../../server/middleware/auth'
 import { resetShareViews } from '../../server/utils/cv-share'
 import { resetUsageWarnings } from '../../server/utils/usage'
@@ -126,6 +127,7 @@ export async function callRoute(
       )
     },
   })
+  app.use(sameOriginMiddleware)
   app.use(authMiddleware)
   const router = createRouter()
   router.use(options.route ?? path.split('?')[0]!, handler, method.toLowerCase() as 'get')
@@ -160,8 +162,8 @@ export async function readSse(response: Response): Promise<GenerationEvent[]> {
 
 /**
  * A fake Anthropic client whose `beta.messages.stream()` emits `text` in a
- * few chunks, then resolves `finalMessage()`. `parsed` is what the SDK would
- * have parsed from structured output. Every call's params are recorded.
+ * few chunks, then resolves `finalMessage()`. `parsed`, when given, is the
+ * structured output: the JSON of the final message, or what `parse()` returns. Every call's params are recorded.
  */
 export function createClaudeMock(answer: {
   text: string
@@ -193,8 +195,12 @@ export function createClaudeMock(answer: {
         return {
           model: params.model,
           stop_reason: answer.stopReason ?? 'end_turn',
-          content: [{ type: 'text', text: answer.text }],
-          parsed_output: answer.parsed ?? null,
+          content: [
+            {
+              type: 'text',
+              text: answer.parsed === undefined ? answer.text : JSON.stringify(answer.parsed),
+            },
+          ],
           usage: {
             input_tokens: 100,
             output_tokens: 50,

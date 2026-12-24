@@ -66,8 +66,7 @@ export async function importOffer(userId: string, url: URL): Promise<ImportedOff
     const model = claudeModelFor('import_offer')
     const message = await useClaude().messages.parse({
       model,
-      max_tokens: 8000,
-      ...lightThinking(model),
+      ...lightThinking(model, 8000),
       output_config: { effort: 'low', format: zodOutputFormat(ImportedOfferOutput) },
       system: importOfferPrompt(),
       messages: [{ role: 'user', content: wrapPage(page) }],

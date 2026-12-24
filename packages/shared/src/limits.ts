@@ -6,6 +6,11 @@ export const LIMITS = {
   maxTextLength: 20_000,
   /** Maximum size of an imported PDF, in bytes (5 MB). */
   maxPdfBytes: 5 * 1024 * 1024,
+  /**
+   * Largest request body the server reads, whatever the route (6 MB: the
+   * biggest upload, plus its multipart framing). See apps/web/nitro-bun-entry.ts.
+   */
+  maxRequestBytes: 6 * 1024 * 1024,
   /** Invitation links expire after this many days. */
   inviteValidityDays: 7,
   /** Invitation links one user may create per rolling 7 days. */
