@@ -86,6 +86,8 @@ export const RESERVATION_TOKENS = {
   import_offer: { input_tokens: 20_000, output_tokens: 4_000 },
   /** A resume (cut to 12 000 characters) and a dozen short ads, a short list back. */
   daily_picks: { input_tokens: 8_000, output_tokens: 2_000 },
+  /** A resume (cut to 12 000 characters), three job titles and a city back. */
+  cv_search_terms: { input_tokens: 5_000, output_tokens: 300 },
 } as const satisfies Record<string, ClaudeUsage>
 
 /**

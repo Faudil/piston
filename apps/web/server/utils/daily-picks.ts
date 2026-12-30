@@ -9,16 +9,25 @@ import {
   desc,
   eq,
   generations,
+  gte,
   inArray,
   isNull,
   jobOffers,
   jobPostingChecks,
   resumeProfiles,
+  resumes,
   sql,
   users,
 } from '@piston/db'
-import { dailyPicksPrompt, wrapAds, wrapFeedback, wrapResume } from '@piston/prompts'
 import {
+  cvSearchTermsPrompt,
+  dailyPicksPrompt,
+  wrapAds,
+  wrapFeedback,
+  wrapResume,
+} from '@piston/prompts'
+import {
+  CvSearchTermsOutput,
   DailyPicksOutput,
   LIMITS,
   upgradeCvDocument,
@@ -34,9 +43,11 @@ import {
  * Daily job picks: about three job ads a day that fit the user's resume.
  *
  * Opt-in. Nothing runs for a user who has not turned it on. For those who
- * have, nothing runs on a schedule either: the first dashboard visit of the
- * day looks for picks, and « D'autres offres » looks again (a few times a day
- * at most). Built to spend little:
+ * have, picks are prepared each morning (prepareMorningPicks, from 7 h Paris
+ * time) if they opened the dashboard in the last 7 days; a visit before that,
+ * or after a missed morning, looks for them then. « D'autres offres » looks
+ * again, a few times a day at most. What to search for is read off the
+ * resume once per version (readCvSearchTerms). Built to spend little:
  *
  * - Searches go through the shared cache (searchJobsCached): users who look
  *   for the same job in the same city share one Tavily call for 48 hours.
@@ -88,13 +99,13 @@ export function jobTitleFrom(title: string): string | null {
 }
 
 /**
- * Up to MAX_QUERIES job titles to search for, from what the user already
- * told the app, most explicit first: the target title of their built CVs,
- * the offers they saved, the jobs suggested by « Pistes », the names of
- * their resume profiles. No Claude call: these are short and common, which
- * is also what lets users share cached searches.
+ * Up to MAX_QUERIES job titles to search for, most explicit first: the
+ * target title of their built CVs, the titles read off their current resume
+ * (`cvTitles`, see readCvSearchTerms), the offers they saved, the jobs
+ * suggested by « Pistes », the names of their resume profiles. These are
+ * short and common, which is also what lets users share cached searches.
  */
-export async function pickQueries(userId: string): Promise<string[]> {
+export async function pickQueries(userId: string, cvTitles: string[] = []): Promise<string[]> {
   const db = useDb()
   const [documents, offers, leads, profiles] = await Promise.all([
     db
@@ -130,6 +141,7 @@ export async function pickQueries(userId: string): Promise<string[]> {
       /* an unreadable document is skipped */
     }
   }
+  candidates.push(...cvTitles)
   for (const offer of offers) candidates.push(offer.title)
   const leadJobs = (leads[0]?.output as { jobs?: Array<{ title?: unknown }> } | undefined)?.jobs
   for (const job of leadJobs ?? []) if (typeof job.title === 'string') candidates.push(job.title)
@@ -148,21 +160,159 @@ export async function pickQueries(userId: string): Promise<string[]> {
   return queries
 }
 
-/** The city to search in: the one the user typed in the job search, else their built CV's. */
-async function pickLocation(userId: string, typed?: string): Promise<string | undefined> {
+/**
+ * The city to search in: the one the user typed in the job search (now, or
+ * last time, for morning picks), else their built CV's, else their resume's.
+ */
+async function pickLocation(
+  userId: string,
+  typed: string | undefined,
+  cvCity: string | null,
+): Promise<string | undefined> {
   if (typed?.trim()) return typed.trim()
+  const [user] = await useDb()
+    .select({ location: users.dailyPicksLocation })
+    .from(users)
+    .where(eq(users.id, userId))
+  if (user?.location?.trim()) return user.location.trim()
+  const fromResume = cvCity?.trim() || undefined
   const [document] = await useDb()
     .select({ content: cvDocuments.content, design: cvDocuments.design })
     .from(cvDocuments)
     .where(and(eq(cvDocuments.userId, userId), isNull(cvDocuments.offerId)))
     .orderBy(desc(cvDocuments.updatedAt))
     .limit(1)
-  if (!document) return undefined
+  if (!document) return fromResume
   try {
-    return upgradeCvDocument(document).content.header.city.trim() || undefined
+    return upgradeCvDocument(document).content.header.city.trim() || fromResume
   } catch {
-    return undefined
+    return fromResume
   }
+}
+
+/** The resume fields daily picks use. */
+interface PickResume {
+  id: string
+  rawText: string
+  searchTitles: string[] | null
+  searchCity: string | null
+}
+
+/**
+ * What to search for, read off the resume by the fast model. Read once per
+ * resume version and saved on it: a version never changes. Returns no titles
+ * (and does not retry until the next version) when the answer is unusable.
+ */
+export async function readCvSearchTerms(
+  userId: string,
+  resume: PickResume,
+): Promise<{ titles: string[]; city: string | null }> {
+  if (resume.searchTitles) return { titles: resume.searchTitles, city: resume.searchCity }
+
+  const usageId = await reserveUsage(userId, 'anthropic', 'cv_search_terms')
+  let output: CvSearchTermsOutput | null
+  try {
+    const model = claudeModelFor('cv_search_terms')
+    const message = await useClaude().messages.parse({
+      model,
+      max_tokens: 500,
+      ...lightThinking(model),
+      output_config: { effort: 'low', format: zodOutputFormat(CvSearchTermsOutput) },
+      system: cvSearchTermsPrompt(),
+      messages: [{ role: 'user', content: wrapResume(resume.rawText.slice(0, MAX_RESUME_CHARS)) }],
+    })
+    await settleUsage(usageId, { status: 'done', usage: message.usage, model: message.model })
+    output = message.parsed_output
+  } catch (error) {
+    await settleUsage(usageId, { status: 'failed' })
+    throw createError({ statusCode: 502, message: describeClaudeError(error) })
+  }
+
+  const titles = (output?.searchTitles ?? [])
+    .map((title) => jobTitleFrom(title))
+    .filter((title): title is string => Boolean(title))
+    .slice(0, 3)
+  const city = output?.city.trim().slice(0, 100) || null
+  await useDb()
+    .update(resumes)
+    .set({ searchTitles: titles, searchCity: city })
+    .where(eq(resumes.id, resume.id))
+  return { titles, city }
+}
+
+/** Days without a dashboard visit after which morning picks stop being prepared. */
+export const MORNING_ACTIVE_DAYS = 7
+/** Morning picks are prepared from this hour on, Paris time. */
+export const MORNING_HOUR = 7
+
+/**
+ * Called on each dashboard visit: notes the visit (hourly precision, to
+ * write rarely) and the city typed in the job search, both used by morning
+ * picks.
+ */
+export async function noteDashboardVisit(userId: string, location: string | undefined) {
+  const db = useDb()
+  const [user] = await db
+    .select({ seenAt: users.dailyPicksSeenAt, location: users.dailyPicksLocation })
+    .from(users)
+    .where(eq(users.id, userId))
+  if (!user) return
+  const patch: Partial<typeof users.$inferInsert> = {}
+  if (!user.seenAt || Date.now() - user.seenAt.getTime() > 60 * 60 * 1000) {
+    patch.dailyPicksSeenAt = new Date()
+  }
+  const typed = location?.trim()
+  if (typed && typed !== user.location) patch.dailyPicksLocation = typed.slice(0, 100)
+  if (Object.keys(patch).length) await db.update(users).set(patch).where(eq(users.id, userId))
+}
+
+/** The hour in Paris, 0 to 23. */
+export function parisHour(now = new Date()): number {
+  return Number(
+    new Intl.DateTimeFormat('en-GB', {
+      timeZone: TIME_ZONE,
+      hour: 'numeric',
+      hourCycle: 'h23',
+    }).format(now),
+  )
+}
+
+/**
+ * Prepares today's picks for every user who turned them on and opened the
+ * dashboard in the last MORNING_ACTIVE_DAYS days, and has none looked for
+ * today. One user after the other, with the same limits as a visit (one new
+ * Tavily search at most, cached searches shared): people who stopped coming
+ * cost nothing. A user's failure (quota, network) is logged and skipped; their
+ * next visit tries again. Returns how many users were looked for.
+ */
+export async function prepareMorningPicks(now = new Date()): Promise<number> {
+  const db = useDb()
+  const day = parisDay(now)
+  const since = new Date(now.getTime() - MORNING_ACTIVE_DAYS * 24 * 60 * 60 * 1000)
+  const due = await db
+    .select({ id: users.id })
+    .from(users)
+    .leftJoin(dailyPickRuns, and(eq(dailyPickRuns.userId, users.id), eq(dailyPickRuns.day, day)))
+    .where(
+      and(
+        eq(users.dailyPicksEnabled, true),
+        gte(users.dailyPicksSeenAt, since),
+        isNull(dailyPickRuns.id),
+      ),
+    )
+    .orderBy(asc(users.createdAt))
+
+  let prepared = 0
+  for (const user of due) {
+    try {
+      await getDailyPicks(user.id)
+      prepared += 1
+    } catch (error) {
+      console.error(`[daily-picks] morning picks failed for ${user.id}`, error)
+    }
+  }
+  if (due.length) console.info(`[daily-picks] morning picks: ${prepared}/${due.length} users`)
+  return prepared
 }
 
 function toPick(row: typeof dailyPicks.$inferSelect): DailyPick {
@@ -371,13 +521,14 @@ export async function getDailyPicks(
     })
   }
 
-  let resume: string
+  let resume: PickResume
   try {
-    resume = (await getResumeForGeneration(userId)).rawText
+    resume = await getResumeForGeneration(userId)
   } catch {
     return { enabled: true, state: 'no_resume', ...empty }
   }
-  const queries = await pickQueries(userId)
+  const cvTerms = await readCvSearchTerms(userId, resume)
+  const queries = await pickQueries(userId, cvTerms.titles)
   if (!queries.length) return { enabled: true, state: 'no_query', ...empty }
 
   // Claim the look: the run row is the lock. A request that loses the race
@@ -402,8 +553,8 @@ export async function getDailyPicks(
   if (!claimed) return answer()
 
   try {
-    const location = await pickLocation(userId, options.location)
-    await findPicks(userId, day, resume, queries, location, firstLook)
+    const location = await pickLocation(userId, options.location, cvTerms.city)
+    await findPicks(userId, day, resume.rawText, queries, location, firstLook)
   } catch (error) {
     // Give the look back, so a later visit can try again.
     if (firstLook) await db.delete(dailyPickRuns).where(eq(dailyPickRuns.id, claimed.id))

@@ -153,6 +153,8 @@ const dailyPicks = {
   ],
 }
 
+const cvSearchTerms = { searchTitles: ['Chargé de communication'], city: 'Lyon' }
+
 /**
  * Picks the answer from the JSON schema the route sent (`output_config.format`):
  * each structured output has a distinctive top-level key. No schema means free
@@ -178,7 +180,9 @@ function answerFor(params: {
               ? importedOffer
               : has('ratings')
                 ? dailyPicks
-                : undefined
+                : has('searchTitles')
+                  ? cvSearchTerms
+                  : undefined
   if (json) return { text: JSON.stringify(json), json }
   const system = JSON.stringify(params.system ?? '')
   // A rewrite answers one paragraph per marker; its instruction also names the marker.

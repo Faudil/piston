@@ -164,6 +164,20 @@ export const SearchLeadsOutput = z.object({
 export type SearchLeadsOutput = z.infer<typeof SearchLeadsOutput>
 
 /**
+ * Daily picks: what to search the job boards for, read from the resume once
+ * per resume version by the fast model. Saved on the resume row.
+ */
+export const CvSearchTermsOutput = z.object({
+  searchTitles: z
+    .array(z.string())
+    .describe(
+      'One to three short job titles, in French as French job boards write them, for jobs this person could apply to now',
+    ),
+  city: z.string().describe('The city the person lives or looks for work in, or empty string'),
+})
+export type CvSearchTermsOutput = z.infer<typeof CvSearchTermsOutput>
+
+/**
  * Daily picks: Claude (the fast model) rates numbered job ads against the
  * resume. Not stored as a generation; the picks are saved in `daily_picks`.
  */

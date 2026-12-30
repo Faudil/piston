@@ -11,8 +11,8 @@ import type { DropdownMenuItem } from '@nuxt/ui'
 /**
  * « Offres du jour »: up to three job ads a day picked against the resume.
  * Opt-in: until the user turns it on, this card only explains it and nothing
- * is searched. Fetched on the client after the page shows, since the first
- * visit of the day runs a search.
+ * is searched. Picks are usually prepared in the morning; fetched on the
+ * client after the page shows anyway, since a visit before that runs a search.
  */
 
 /** Same key as JobSearch.vue: the city the user last searched in. */
@@ -154,7 +154,9 @@ const emptyText = computed(() => {
             <template v-if="data?.queries.length">
               Choisies selon ton CV, parmi « {{ data.queries.join(' » et « ') }} ».
             </template>
-            <template v-else>Trois annonces par jour, choisies selon ton CV.</template>
+            <template v-else
+              >Trois annonces préparées chaque matin, choisies selon ton CV.</template
+            >
           </p>
         </div>
       </div>
@@ -177,9 +179,10 @@ const emptyText = computed(() => {
 
     <template v-else-if="data && !data.enabled">
       <p class="text-sm text-pretty text-toned">
-        À ta première visite de la journée, Piston cherche les annonces récentes qui correspondent à
-        ton CV, vérifie qu’elles sont toujours en ligne et t’en propose trois au plus. Rien n’est
-        cherché tant que tu ne l’actives pas, et tu peux l’arrêter quand tu veux.
+        Chaque matin, Piston lit ton CV, cherche les annonces récentes qui y correspondent, vérifie
+        qu’elles sont toujours en ligne et t’en prépare trois au plus. Rien n’est cherché tant que
+        tu ne l’actives pas, ni si tu ne passes pas pendant une semaine. Tu peux l’arrêter quand tu
+        veux.
       </p>
       <UButton
         label="Activer les offres du jour"
