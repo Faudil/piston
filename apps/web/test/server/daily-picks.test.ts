@@ -8,6 +8,7 @@ import {
   jobOffers,
   jobPostingChecks,
   jobSearchCache,
+  resumes,
   users,
 } from '@piston/db'
 import picksRoute from '../../server/api/daily-picks.get'
@@ -15,7 +16,12 @@ import moreRoute from '../../server/api/daily-picks/more.post'
 import settingsRoute from '../../server/api/daily-picks/settings.patch'
 import feedbackRoute from '../../server/api/daily-picks/[id]/feedback.post'
 import searchRoute from '../../server/api/jobs/search.post'
-import { jobTitleFrom, parisDay } from '../../server/utils/daily-picks'
+import {
+  jobTitleFrom,
+  parisDay,
+  parisHour,
+  prepareMorningPicks,
+} from '../../server/utils/daily-picks'
 import { fetchPostingCheck, isTooOld, looksClosed } from '../../server/utils/job-postings'
 import { normalizeSearchText, searchCacheKey } from '../../server/utils/tavily'
 import { testState } from './state'
@@ -63,9 +69,16 @@ const setEnabled = (enabled: boolean) =>
     body: { enabled },
   })
 
-/** A logged-in user with daily picks on and a saved offer to search from. */
+/**
+ * A logged-in user with daily picks on and a saved offer to search from. The
+ * resume counts as already read (no titles), so Claude is only called to rate.
+ */
 async function optedInUser(email?: string) {
   const login = await loginAsNewUser(email)
+  await testState.db
+    .update(resumes)
+    .set({ searchTitles: [] })
+    .where(eq(resumes.id, login.resume.id))
   await insertOffer(login.user.id, { title: 'Chargé de communication H/F - Globex' })
   expect((await setEnabled(true)).status).toBe(200)
   return login
@@ -246,6 +259,133 @@ describe('GET /api/daily-picks', () => {
     mockWeb([ad(1)])
     mockClaude({ text: '{}', parsed: ratings([0, 90]) })
     expect((await (await getPicks()).json()).picks).toHaveLength(1)
+  })
+})
+
+describe('reading the CV', () => {
+  it('reads what to search for off the resume once per version', async () => {
+    const { user, resume } = await loginAsNewUser()
+    await setEnabled(true)
+    mockWeb([ad(1)])
+    const claude = mockClaude({
+      text: '{}',
+      parsed: {
+        searchTitles: ['Chargée de communication (H/F)', 'Community manager'],
+        city: 'Lyon',
+      },
+    })
+
+    const body = await (await getPicks()).json()
+    // No saved offer, no built CV: the searches come from the resume alone.
+    expect(body.queries).toEqual(['Chargée de communication', 'Community manager'])
+    const [first] = claude.parseCalls as Array<{
+      model: string
+      messages: Array<{ content: string }>
+    }>
+    expect(first!.model).toBe('claude-haiku-5-5')
+    expect(first!.messages[0]!.content).toContain('<cv>')
+    const search = fetchMock.mock.calls.find(
+      ([url]) => String(url) === 'https://api.tavily.com/search',
+    )!
+    expect(JSON.parse(search[1].body).query).toBe("Chargée de communication offre d'emploi Lyon")
+
+    const [saved] = await testState.db.select().from(resumes).where(eq(resumes.id, resume.id))
+    expect(saved).toMatchObject({
+      searchTitles: ['Chargée de communication', 'Community manager'],
+      searchCity: 'Lyon',
+    })
+    const usage = await testState.db.select().from(apiUsage).where(eq(apiUsage.userId, user.id))
+    expect(usage.map((row) => row.operation)).toContain('cv_search_terms')
+
+    // Next look: the saved titles are reused, the resume is not read again.
+    claude.parse.mockClear()
+    await morePicks()
+    const reads = (claude.parseCalls as Array<{ system: string }>).filter((call) =>
+      String(call.system).includes('decide what to type into French job boards'),
+    )
+    expect(reads).toHaveLength(1)
+  })
+
+  it('prefers the city the user typed in the job search', async () => {
+    await loginAsNewUser()
+    await setEnabled(true)
+    mockWeb([ad(1)])
+    mockClaude({ text: '{}', parsed: { searchTitles: ['Comptable'], city: 'Lyon' } })
+    await callRoute(picksRoute, { path: '/api/daily-picks?location=Nantes' })
+    const search = fetchMock.mock.calls.find(
+      ([url]) => String(url) === 'https://api.tavily.com/search',
+    )!
+    expect(JSON.parse(search[1].body).query).toBe("Comptable offre d'emploi Nantes")
+  })
+})
+
+describe('morning picks', () => {
+  /** Opted in, with a dashboard visit `daysAgo` days ago. */
+  async function visitor(email: string, daysAgo: number) {
+    const { user } = await optedInUser(email)
+    await testState.db
+      .update(users)
+      .set({ dailyPicksSeenAt: new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1000) })
+      .where(eq(users.id, user.id))
+    return user
+  }
+
+  it('prepares picks for opted-in users seen this week only', async () => {
+    const recent = await visitor('recent@example.com', 2)
+    await visitor('gone@example.com', 10)
+    const { user: optedOut } = await loginAsNewUser('off@example.com')
+    await testState.db
+      .update(users)
+      .set({ dailyPicksSeenAt: new Date() })
+      .where(eq(users.id, optedOut.id))
+    mockWeb([ad(1), ad(2)])
+    mockClaude({ text: '{}', parsed: ratings([0, 90]) })
+
+    expect(await prepareMorningPicks()).toBe(1)
+    const picks = await testState.db.select().from(dailyPicks)
+    expect(picks.map((p) => p.userId)).toEqual([recent.id])
+    expect(await testState.db.select().from(dailyPickRuns)).toHaveLength(1)
+
+    // Their visit then reads the prepared picks: no new search, no new call.
+    fetchMock.mockClear()
+    testState.user = { id: recent.id, email: recent.email, displayName: recent.displayName }
+    const body = await (await getPicks()).json()
+    expect(body.picks).toHaveLength(1)
+    expect(fetchMock).not.toHaveBeenCalled()
+    // Already done today: a second run skips them.
+    expect(await prepareMorningPicks()).toBe(0)
+  })
+
+  it('keeps going when one user fails', async () => {
+    await visitor('a@example.com', 1)
+    await visitor('b@example.com', 1)
+    let searches = 0
+    fetchMock.mockImplementation(async (input: unknown) => {
+      if (String(input) === 'https://api.tavily.com/search') {
+        searches += 1
+        if (searches === 1) return new Response('{}', { status: 500 })
+        return new Response(JSON.stringify({ results: [ad(1)] }))
+      }
+      return new Response('<h1>Offre</h1>')
+    })
+    mockClaude({ text: '{}', parsed: ratings([0, 90]) })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(await prepareMorningPicks()).toBe(1)
+    // The failed user has no run row: their next visit or morning tries again.
+    expect(await testState.db.select().from(dailyPickRuns)).toHaveLength(1)
+  })
+
+  it('notes dashboard visits for the morning run', async () => {
+    const { user } = await loginAsNewUser()
+    await callRoute(picksRoute, { path: '/api/daily-picks?location=Lille' })
+    const [row] = await testState.db.select().from(users).where(eq(users.id, user.id))
+    expect(row!.dailyPicksSeenAt).toBeInstanceOf(Date)
+    expect(row!.dailyPicksLocation).toBe('Lille')
+  })
+
+  it('tells the Paris hour', () => {
+    expect(parisHour(new Date('2026-12-30T06:30:00Z'))).toBe(7)
+    expect(parisHour(new Date('2026-07-01T04:30:00Z'))).toBe(6)
   })
 })
 

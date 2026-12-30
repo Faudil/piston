@@ -91,6 +91,13 @@ export const users = pgTable('users', {
    * spends no web search and no Claude call on them.
    */
   dailyPicksEnabled: boolean('daily_picks_enabled').notNull().default(false),
+  /**
+   * Last dashboard visit (at most hourly precision). Morning picks are only
+   * prepared for users seen in the last days: none for people who left.
+   */
+  dailyPicksSeenAt: timestamp('daily_picks_seen_at', { withTimezone: true }),
+  /** The city the user last searched in (from the job search), for morning picks. */
+  dailyPicksLocation: text('daily_picks_location'),
 })
 
 /**
@@ -187,6 +194,14 @@ export const resumes = pgTable(
     // Original imported PDF (max 5 MB), null for pasted resumes. Never select it in list queries.
     sourcePdf: bytea('source_pdf'),
     isCurrent: boolean('is_current').notNull().default(false),
+    /**
+     * Job titles to search the boards for, read from this version by the fast
+     * model the first time daily picks need them (null until then). A version
+     * never changes, so they are read once per version.
+     */
+    searchTitles: text('search_titles').array(),
+    /** The city the resume gives, if any (same read). */
+    searchCity: text('search_city'),
   },
   (t) => [
     index('resumes_user_idx').on(t.userId),

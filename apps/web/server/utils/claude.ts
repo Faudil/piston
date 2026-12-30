@@ -38,6 +38,7 @@ export const FAST_OPERATIONS: ReadonlySet<string> = new Set([
   'cv_draft', // file an existing resume or interview answers into sections
   'cv_edit', // small, reviewable edit proposals in the CV builder
   'daily_picks', // rate a dozen job-board snippets against the resume
+  'cv_search_terms', // read job titles and a city off the resume, once per version
 ])
 
 /** The model for one operation (a generation kind or 'import_offer'). */

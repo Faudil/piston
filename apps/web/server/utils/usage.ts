@@ -82,7 +82,7 @@ function reservationEstimate(provider: ApiProvider, operation: string) {
   }
   const model = claudeModelFor(operation)
   const tokens =
-    operation === 'import_offer' || operation === 'daily_picks'
+    operation === 'import_offer' || operation === 'daily_picks' || operation === 'cv_search_terms'
       ? RESERVATION_TOKENS[operation]
       : RESERVATION_TOKENS.generation
   return {
